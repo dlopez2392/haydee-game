@@ -1,0 +1,227 @@
+/**
+ * End-to-end playtest in a headless phone-sized browser, using real pointer drags.
+ * Verifies: twisting by drag, ghost preview, resolve, win and stars, rewind, dead-state warning,
+ * hint, and orbit changing "down". Screenshots land in tools/out/.
+ *
+ * Usage: npm run e2e        (needs Playwright with Chromium available to Node)
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+
+let playwright;
+try {
+  playwright = require('playwright');
+} catch {
+  console.error('Playwright is not installed. Run: npm i -D playwright && npx playwright install chromium');
+  process.exit(2);
+}
+const { chromium, devices } = playwright;
+
+const OUT = path.join(__dirname, 'out');
+const PORT = 5199;
+const failures = [];
+const check = (ok, message) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${message}`);
+  if (!ok) failures.push(message);
+};
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const vite = await import('vite');
+  const server = await vite.createServer({ root: path.join(__dirname, '..'), server: { port: PORT, strictPort: true }, logLevel: 'error' });
+  await server.listen();
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  const state = () => page.evaluate(() => window.__meltcube.state());
+  const settle = async () => {
+    await page.waitForFunction(() => !window.__meltcube.state().busy, null, { timeout: 10000 });
+    await page.waitForTimeout(60);
+  };
+  const open = async (level) => {
+    await page.goto(`http://localhost:${PORT}/?level=${level}`);
+    await page.waitForFunction(() => window.__meltcube, null, { timeout: 30000 });
+    await page.waitForTimeout(400);
+  };
+  const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
+
+  /** Perform one move with a real drag. Returns false if no gesture could be found. */
+  const play = async (move, { screenshotAt } = {}) => {
+    const twist = Math.floor(move / 6);
+    const down = move % 6;
+    await page.evaluate((d) => window.__meltcube.orient(d), down);
+    await settle();
+    let g = null;
+    for (let attempt = 0; attempt < 6 && !g; attempt++) {
+      g = await page.evaluate((t) => window.__meltcube.gesture(t), twist);
+      if (!g) {
+        // Spin about the vertical with a real background drag; this keeps the same face down.
+        const box = await page.locator('#stage').boundingBox();
+        await page.mouse.move(box.x + 30, box.y + 110);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 170, box.y + 110, { steps: 6 });
+        await page.mouse.up();
+        await page.waitForTimeout(50);
+      }
+    }
+    if (!g) return false;
+    const before = await state();
+    if (before.down !== down) return false;
+    const expected = await page.evaluate(([t, d]) => window.__meltcube.preview(t, d), [twist, down]);
+    const start = await page.evaluate((c) => window.__meltcube.blobScreen(c), g.cell);
+    await page.mouse.move(g.x0, g.y0);
+    await page.mouse.down();
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(g.x0 + ((g.x1 - g.x0) * i) / steps, g.y0 + ((g.y1 - g.y0) * i) / steps);
+      await page.waitForTimeout(16);
+      if (i === 5) {
+        await page.waitForTimeout(80);
+        const mid = await page.evaluate((c) => window.__meltcube.blobScreen(c), g.cell);
+        const follow = (mid.x - start.x) * (g.x1 - g.x0) + (mid.y - start.y) * (g.y1 - g.y0);
+        check(follow > 0, `twist ${twist}: the dragged blob follows the finger`);
+        if (screenshotAt) await shot(screenshotAt);
+      }
+    }
+    await page.mouse.up();
+    await settle();
+    const after = await state();
+    check(after.board === expected.board, `twist ${twist} down ${down}: board matches the rules`);
+    check(after.viewBoard === after.board, `twist ${twist}: view matches the rules`);
+    check(after.twists === before.twists + 1, `twist ${twist}: counted as one twist`);
+    return true;
+  };
+
+  // ---- 1. Play level 5 to a three-star win along the stored solution.
+  await open(5);
+  let s = await state();
+  console.log(`renderer backend: ${s.backend}`);
+  const initial = s.board;
+  await shot('01-start');
+  for (let i = 0; i < s.solution.length; i++) {
+    const ok = await play(s.solution[i], { screenshotAt: i === 0 ? '02-ghost-preview' : null });
+    check(ok, `level 5 move ${i + 1}: gesture found`);
+    if (i === 0) await shot('03-after-first-twist');
+  }
+  await page.waitForTimeout(900);
+  s = await state();
+  check(s.cleared, 'level 5 cleared by the stored solution');
+  check(s.twists === s.par, `finished in par (${s.twists} / ${s.par})`);
+  check(await page.locator('#win').isVisible(), 'win panel shown');
+  check((await page.locator('#winStars').textContent()) === '★★★', 'three stars at par');
+  await shot('04-win');
+
+  // ---- 2. Rewind: undo, then scrub to the start.
+  await page.locator('#winReplay').click();
+  await settle();
+  s = await state();
+  check(s.twists === 0 && s.board === initial && s.timeline === 1, 'restart returns to the initial board at once');
+  await play(s.solution[0]);
+  const afterOne = (await state()).board;
+  await play(s.solution[1]);
+  await page.locator('#undo').click();
+  await settle();
+  s = await state();
+  check(s.twists === 1 && s.board === afterOne, 'undo steps back one twist');
+  await page.locator('#scrub').evaluate((el) => {
+    el.value = '0';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  s = await state();
+  check(s.twists === 0 && s.board === initial, 'scrubbing the timeline to 0 restores the start');
+  check(s.timeline === 3, 'the rewound future stays on the timeline until a new twist');
+  await shot('05-rewound');
+
+  // ---- 3. Dead state: make a move that strands a colour, expect the warning and the pulse.
+  await open(22);
+  s = await state();
+  let trap = null;
+  const legal = await page.evaluate(() => window.__meltcube.legalTwists());
+  for (const twist of legal) {
+    for (let down = 0; down < 6 && !trap; down++) {
+      const p = await page.evaluate(([t, d]) => window.__meltcube.preview(t, d), [twist, down]);
+      if (p.stranded > 0) trap = twist * 6 + down;
+    }
+  }
+  check(trap !== null, 'level 22 has a stranding move to test with');
+  if (trap !== null) {
+    const ok = await play(trap, { screenshotAt: '06-strand-warning' });
+    check(ok, 'stranding move performed');
+    s = await state();
+    check(s.dead, 'dead state detected');
+    check(await page.locator('#timeline.pulse').count() === 1, 'rewind control pulses in a dead state');
+    await shot('07-dead-state');
+    await page.locator('#undo').click();
+    await settle();
+    check(!(await state()).dead, 'undo leaves the dead state');
+    check(await page.locator('#timeline.pulse').count() === 0, 'pulse stops after rewinding');
+  }
+
+  // ---- 4. Hint: the solver's move, with the cube turned so the right face is down.
+  await open(12);
+  s = await state();
+  await page.locator('#hint').click();
+  await page.waitForTimeout(1200);
+  await settle();
+  s = await state();
+  check(s.down === s.solution[0] % 6, 'hint turns the cube so the required face is down');
+  await shot('08-hint');
+  // Off the stored line the hint comes from the solver worker.
+  const solved = await page.evaluate(() => window.__meltcube.solve());
+  check(Array.isArray(solved) && solved.length > 0, `solver worker answers (${solved ? solved.length : 'no'} moves)`);
+
+  // ---- 5. Orbit: dragging the background changes which face is down, and is not a move.
+  await open(4);
+  const box = await page.locator('#stage').boundingBox();
+  const downBefore = (await state()).down;
+  await page.mouse.move(box.x + 40, box.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 330, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  s = await state();
+  check(s.down !== downBefore, `orbiting changes the down face (${downBefore} -> ${s.down})`);
+  check(s.twists === 0, 'orbiting is not a move');
+  await shot('09-orbited');
+
+  // ---- 6. Idle hint: after 8 seconds without input a fusing slice shimmers; a touch dismisses it.
+  await open(6);
+  check((await state()).shimmering === 0, 'no shimmer at level start');
+  await page.waitForTimeout(8600);
+  s = await state();
+  check(s.shimmering > 0, `a slice shimmers after 8 s idle (${s.shimmering} blobs)`);
+  await shot('11-idle-shimmer');
+  await page.mouse.move(box.x + 30, box.y + 110);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  check((await state()).shimmering === 0, 'touching the screen dismisses the shimmer');
+
+  // ---- 7. Play a hard level (6 colours) to completion using the solver from each position.
+  await open(28);
+  let guard = 0;
+  while (!(await state()).cleared && guard++ < 20) {
+    const moves = await page.evaluate(() => window.__meltcube.solve());
+    if (!moves || moves.length === 0) break;
+    if (!(await play(moves[0]))) break;
+  }
+  await page.waitForTimeout(900);
+  s = await state();
+  check(s.cleared, `level 28 (6 colours) cleared via solver hints in ${s.twists} twists (par ${s.par})`);
+  await shot('10-hard-level-win');
+
+  check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.slice(0, 5).join(' | ') : ''}`);
+
+  await browser.close();
+  await server.close();
+  console.log(failures.length === 0 ? '\nALL E2E CHECKS PASSED' : `\n${failures.length} FAILED`);
+  process.exit(failures.length === 0 ? 0 : 1);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

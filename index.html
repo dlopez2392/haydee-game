@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0a0c14" />
+    <title>MELTCUBE (greybox)</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage"></canvas>
+      <div id="hud">
+        <div id="top">
+          <div class="left">
+            <div id="level">Level</div>
+            <div id="profile"></div>
+          </div>
+          <div class="right">
+            <div class="count"><b id="twists">0</b> twists</div>
+            <div id="par">par</div>
+          </div>
+        </div>
+        <div id="cascade"></div>
+        <div id="toast"></div>
+        <div id="bottom">
+          <div id="preview"></div>
+          <div id="timeline">
+            <button id="undo" aria-label="Undo last twist">Undo</button>
+            <input id="scrub" type="range" min="0" max="0" step="1" value="0" aria-label="Rewind timeline" />
+            <span id="scrubLabel">0 / 0</span>
+          </div>
+          <div id="actions">
+            <button id="prevLevel" aria-label="Previous level">‹</button>
+            <button id="restart">Restart</button>
+            <button id="hint">Hint</button>
+            <button id="nextLevel" aria-label="Next level">›</button>
+          </div>
+        </div>
+        <div id="win" hidden>
+          <div class="panel">
+            <div id="winStars"></div>
+            <div class="title">Core cracked</div>
+            <div id="winText"></div>
+            <div class="buttons">
+              <button id="winReplay">Replay</button>
+              <button id="winNext" class="primary">Next level</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
