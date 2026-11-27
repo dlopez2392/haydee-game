@@ -121,7 +121,7 @@ def place_cube(cast, yaw_deg, pitch_deg=25.0):
 
 def add_core():
     obj = new_object("Core", crystal(), smooth=False)
-    obj.data.materials.append(emission("core", (1.0, 0.8, 0.45, 1), 4.0))
+    obj.data.materials.append(emission("core", (1.0, 0.8, 0.45, 1), 2.2))
     obj.scale = (1.15, 1.15, 1.15)
     glow = bpy.data.lights.new("core_glow", "POINT")
     glow.energy = 120
