@@ -5,7 +5,7 @@
 
 import { BLOB_CELLS, CELLS, cellIndex } from './lattice';
 import { type Rng, makeRng } from './rng';
-import { type Board, MAX_COLOURS, MIN_GROUP, applyMove, boardToString, hasFusableGroup, isCleared } from './rules';
+import { type Board, MAX_COLOURS, MIN_GROUP, STONE, applyMove, boardToString, hasFusableGroup, isCleared } from './rules';
 import { solveBest, solveExact } from './solver';
 
 export interface LevelConfig {
@@ -18,6 +18,8 @@ export interface LevelConfig {
    * whole, while a colour with 6+ can be taken in pieces (as long as no piece leaves 1-2 behind).
    */
   counts: number[];
+  /** Inert stones mixed into the cube (default 0). Blobs plus stones may not exceed 26. */
+  stones?: number;
   /** Reject levels whose par falls outside this range. */
   minPar?: number;
   maxPar?: number;
@@ -32,6 +34,7 @@ export function balancedCounts(colours: number, blobs: number): number[] {
 export interface Level {
   seed: number;
   counts: number[];
+  stones: number;
   /** boardToString() form. */
   board: string;
   par: number;
@@ -87,12 +90,14 @@ function colourBag(rng: Rng, counts: number[]): number[] {
 }
 
 /** A random start board with no group that would fuse immediately, or null if none was found. */
-export function randomBoard(rng: Rng, counts: number[], tries = 400): Board | null {
-  const blobs = counts.reduce((a, b) => a + b, 0);
-  if (blobs > BLOB_CELLS.length) throw new Error('too many blobs');
+export function randomBoard(rng: Rng, counts: number[], stones = 0, tries = 400): Board | null {
+  const pieces = counts.reduce((a, b) => a + b, 0) + stones;
+  if (pieces > BLOB_CELLS.length) throw new Error('too many pieces');
   for (let attempt = 0; attempt < tries; attempt++) {
-    const cells = fillShape(rng, blobs);
-    const bag = rng.shuffle(colourBag(rng, counts));
+    const cells = fillShape(rng, pieces);
+    const bag = colourBag(rng, counts);
+    for (let k = 0; k < stones; k++) bag.push(STONE);
+    rng.shuffle(bag);
     const board = new Uint8Array(CELLS);
     for (let k = 0; k < cells.length; k++) board[cells[k]] = bag[k];
     if (!hasFusableGroup(board)) return board;
@@ -116,7 +121,7 @@ export function generateLevel(seed: number, config: LevelConfig, options: Genera
   const minPar = config.minPar ?? 1;
   const maxPar = config.maxPar ?? 40;
   for (let attempt = 0; attempt < 200; attempt++) {
-    const board = randomBoard(rng, config.counts);
+    const board = randomBoard(rng, config.counts, config.stones ?? 0);
     if (!board) continue;
     let { moves } = solveBest(board, options.beams, maxPar);
     if (!moves) continue;
@@ -137,6 +142,7 @@ export function generateLevel(seed: number, config: LevelConfig, options: Genera
     return {
       seed,
       counts: config.counts.slice(),
+      stones: config.stones ?? 0,
       board: boardToString(board),
       par: moves.length,
       solution: moves,
@@ -144,4 +150,23 @@ export function generateLevel(seed: number, config: LevelConfig, options: Genera
     };
   }
   throw new Error(`no solvable level for seed ${seed} with ${JSON.stringify(config)}`);
+}
+
+// ------------------------------------------------------------------ stages
+
+/** A stage is one or more shells played back to back: clear a cube, the Core sheds a layer, the next cube forms. */
+export interface StageConfig {
+  shells: LevelConfig[];
+}
+
+export interface Stage {
+  seed: number;
+  shells: Level[];
+  /** Sum of the shells' pars. */
+  par: number;
+}
+
+export function generateStage(seed: number, config: StageConfig, options: GenerateOptions = {}): Stage {
+  const shells = config.shells.map((shell, i) => generateLevel((Math.imul(seed, 31) + i * 7919) >>> 0, shell, options));
+  return { seed, shells, par: shells.reduce((sum, s) => sum + s.par, 0) };
 }

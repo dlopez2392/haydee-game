@@ -15,7 +15,7 @@ export const PALETTE = [
   0xfff019, // 4 sun yellow    (Star)
   0x570af5, // 5 ultraviolet   (Ghost)
   0xf35905, // 6 tangerine     (Gourd)
-  0x6b6f7d, // 7 stone
+  0x9097a8, // 7 stone
 ];
 export const STONE = 7;
 export const STRANDED_GREY = 0x4a4f5c;

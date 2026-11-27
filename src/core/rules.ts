@@ -1,7 +1,8 @@
 /**
  * MELTCUBE rules. Pure and deterministic.
  *
- * A board is 27 bytes: 0 = empty, 1..6 = blob colour. The Core cell is always 0.
+ * A board is 27 bytes: 0 = empty, 1..6 = blob colour, 7 = stone. The Core cell is always 0.
+ * Stones are inert: they fall and block like blobs but never fuse, and do not need clearing.
  * A move is a slice twist plus the "down" direction in force when it is made:
  *   moveId = twist * 6 + down
  * After the twist the board resolves: settle (fall along down), then fuse (pop every
@@ -24,6 +25,8 @@ import {
 export type Board = Uint8Array;
 
 export const MAX_COLOURS = 6;
+/** An inert piece: falls and blocks, never fuses, and is ignored by the win condition. */
+export const STONE = 7;
 export const MIN_GROUP = 3;
 export const MOVES = TWISTS * DOWNS;
 
@@ -103,7 +106,7 @@ export function fuse(board: Board, groups?: number[][]): number {
   for (let k = 0; k < BLOB_CELLS.length; k++) {
     const start = BLOB_CELLS[k];
     const colour = board[start];
-    if (colour === 0 || visitStamp[start] === stamp) continue;
+    if (colour === 0 || colour === STONE || visitStamp[start] === stamp) continue;
     let size = 0;
     let top = 0;
     stack[top++] = start;
@@ -227,15 +230,16 @@ export function previewMove(board: Board, move: number): MovePreview {
 
 // ------------------------------------------------------------- inspection
 
+/** Number of blobs still to be melted (stones do not count). */
 export function blobCount(board: Board): number {
   let n = 0;
-  for (let i = 0; i < CELLS; i++) if (board[i] !== 0) n++;
+  for (let i = 0; i < CELLS; i++) if (board[i] !== 0 && board[i] !== STONE) n++;
   return n;
 }
 
 export function colourCounts(board: Board): number[] {
   const counts = new Array<number>(MAX_COLOURS + 1).fill(0);
-  for (let i = 0; i < CELLS; i++) counts[board[i]]++;
+  for (let i = 0; i < CELLS; i++) if (board[i] <= MAX_COLOURS) counts[board[i]]++;
   counts[0] = 0;
   return counts;
 }
@@ -292,7 +296,7 @@ export function legalTwists(board: Board): number[] {
   return out;
 }
 
-/** Compact text form for debugging and level files: 27 digits, '.' for empty, 'C' for the Core. */
+/** Compact text form for debugging and level files: 27 characters, '.' empty, 'C' the Core, '7' a stone. */
 export function boardToString(board: Board): string {
   let s = '';
   for (let i = 0; i < CELLS; i++) s += i === CORE ? 'C' : board[i] === 0 ? '.' : String(board[i]);

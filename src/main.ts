@@ -1,7 +1,5 @@
-import { type Level } from './core/generator';
 import { Game } from './game/game';
 import { CubeView } from './game/view';
-import pack from './levels/pack.json';
 
 async function main(): Promise<void> {
   const canvas = document.getElementById('stage') as HTMLCanvasElement;
@@ -9,20 +7,23 @@ async function main(): Promise<void> {
   const params = new URLSearchParams(location.search);
   // ?renderer=webgl forces the WebGL 2 backend, to compare it against WebGPU on a device.
   await view.init(params.get('renderer') === 'webgl');
+
+  const game = new Game(view);
+  // Test and comparison switches; they do not change saved settings.
   if (params.has('reduce-motion')) view.reduceMotion = params.get('reduce-motion') !== '0';
   if (params.get('quality') === 'low') view.setQuality('low');
-
-  const game = new Game(view, pack as Level[]);
-  let start = 0;
-  try {
-    start = Number(localStorage.getItem('meltcube.greybox.level') ?? 0) || 0;
-  } catch {
-    // No storage: start at level 1.
-  }
-  if (params.has('level')) start = Number(params.get('level')) - 1;
-  game.loadLevel(start);
+  if (params.get('quality') === 'high') view.setQuality('high');
+  if (params.has('unlock')) game.unlockAll = true;
 
   (window as unknown as { __meltcube: unknown }).__meltcube = game.debug();
+
+  game.showHome();
+  if (params.has('level')) {
+    game.unlockAll = true;
+    await game.playJourney(Number(params.get('level')));
+  } else if (params.has('daily')) {
+    await game.playDaily(params.get('daily') || undefined);
+  }
 
   let last = performance.now();
   const loop = (now: number): void => {
@@ -33,6 +34,11 @@ async function main(): Promise<void> {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
+
+  // Offline support. Service workers are unavailable in some embedded frames; that is fine.
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 }
 
 main().catch((err) => {

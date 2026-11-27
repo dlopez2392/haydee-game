@@ -11,6 +11,7 @@ import {
   type Board,
   MAX_COLOURS,
   MIN_GROUP,
+  STONE,
   applyTwist,
   boardKey,
   canonicalKey,
@@ -47,7 +48,7 @@ export function evaluate(board: Board, pairWeight: number): number {
   let pairs = 0;
   for (let i = 0; i < CELLS; i++) {
     const c = board[i];
-    if (c === 0) continue;
+    if (c === 0 || c === STONE) continue;
     blobs++;
     counts[c]++;
     const nb = NEIGHBOURS[i];

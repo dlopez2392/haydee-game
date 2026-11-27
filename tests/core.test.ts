@@ -18,11 +18,13 @@ import {
 import { hashSeed, makeRng } from '../src/core/rng';
 import {
   type Board,
+  STONE,
   type TraceEvent,
   applyMove,
   applyTwist,
   boardFromString,
   boardKey,
+  blobCount,
   boardToString,
   canonicalKey,
   emptyBoard,
@@ -39,7 +41,8 @@ import {
   strandedColours,
 } from '../src/core/rules';
 import { solve, solveBest, solveExact } from '../src/core/solver';
-import { balancedCounts, generateLevel, randomBoard, verifySolution } from '../src/core/generator';
+import { balancedCounts, generateLevel, generateStage, randomBoard, verifySolution } from '../src/core/generator';
+import { CHAPTERS, chapterOf, dailyKey, dailyStage, daysBetween, journeyStage, shareString, starsFor } from '../src/core/journey';
 import { greedyPlay, solutionCascades } from '../src/core/bot';
 
 const DOWN_POS_Y = 3;
@@ -495,5 +498,109 @@ describe('bots', () => {
     const cascades = solutionCascades(boardFromString(level.board), level.solution);
     expect(cascades.length).toBeGreaterThan(0);
     expect(Math.min(...cascades)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('stones', () => {
+  it('never fuse, even three in a row', () => {
+    const b = board({ '0,0,0': STONE, '1,0,0': STONE, '2,0,0': STONE });
+    expect(fuse(b)).toBe(0);
+    expect(b[cellIndex(1, 0, 0)]).toBe(STONE);
+  });
+  it('fall and block like blobs', () => {
+    const b = board({ '0,2,0': STONE, '0,1,0': 1 });
+    settle(b, DOWN_NEG_Y);
+    expect(b[cellIndex(0, 0, 0)]).toBe(1);
+    expect(b[cellIndex(0, 1, 0)]).toBe(STONE);
+  });
+  it('do not separate or join colours they are not', () => {
+    // A stone between two reds: the reds are not connected through it.
+    const b = board({ '0,0,0': 1, '1,0,0': STONE, '2,0,0': 1, '2,1,0': 1 });
+    expect(fuse(b)).toBe(0);
+  });
+  it('are ignored by the win and dead-state checks', () => {
+    const b = board({ '0,0,0': STONE, '2,2,2': STONE });
+    expect(blobCount(b)).toBe(0);
+    expect(isCleared(b)).toBe(true);
+    expect(isDead(b)).toBe(false);
+    expect(solve(b).moves).toEqual([]);
+  });
+  it('round-trip through the string form and survive symmetric keys', () => {
+    const b = board({ '0,0,0': STONE, '1,0,0': 2 });
+    expect(boardKey(boardFromString(boardToString(b)))).toBe(boardKey(b));
+    expect(canonicalKey(b)).toBe(canonicalKey(applyTwist(applyTwist(b, 0), 1)));
+  });
+  it('generated levels with stones are solvable and keep their stones out of the count', () => {
+    for (let seed = 1; seed <= 5; seed++) {
+      const level = generateLevel(seed, { counts: [6, 6, 6, 6], stones: 2 }, { beams: [30] });
+      const b = boardFromString(level.board);
+      expect([...b].filter((c) => c === STONE).length).toBe(2);
+      expect(blobCount(b)).toBe(24);
+      expect(level.stones).toBe(2);
+      expect(verifySolution(b, level.solution)).toBe(true);
+    }
+  });
+});
+
+describe('stages, journey and daily', () => {
+  it('a stage sums the par of its shells and is deterministic', () => {
+    const config = { shells: [{ counts: [6, 6, 6] }, { counts: [7, 7, 6, 6] }] };
+    const a = generateStage(77, config, { beams: [30] });
+    const b = generateStage(77, config, { beams: [30] });
+    expect(a).toEqual(b);
+    expect(a.shells.length).toBe(2);
+    expect(a.par).toBe(a.shells[0].par + a.shells[1].par);
+    expect(a.shells[0].board).not.toBe(a.shells[1].board);
+  });
+  it('every chapter configuration is valid and introduces a wrinkle every ten levels', () => {
+    expect(chapterOf(1).name).toBe(CHAPTERS[0].name);
+    expect(chapterOf(10).name).toBe(CHAPTERS[0].name);
+    expect(chapterOf(11).name).toBe(CHAPTERS[1].name);
+    // Past the last chapter the wrinkles repeat without the tutorial chapter.
+    expect(chapterOf(CHAPTERS.length * 10 + 1).name).toBe(CHAPTERS[1].name);
+    expect(chapterOf(CHAPTERS.length * 10 + (CHAPTERS.length - 1) * 10 + 1).name).toBe(CHAPTERS[1].name);
+    expect(journeyStage(CHAPTERS.length * 10 + 1).config.shells[0].counts.length).toBeGreaterThanOrEqual(4);
+    for (const chapter of CHAPTERS) {
+      for (const stage of chapter.stages) {
+        for (const shell of stage.shells) {
+          expect(shell.counts.every((n) => n >= 3)).toBe(true);
+          expect(shell.counts.reduce((x, y) => x + y, 0) + (shell.stones ?? 0)).toBeLessThanOrEqual(26);
+          expect(shell.counts.length).toBeLessThanOrEqual(6);
+        }
+      }
+    }
+  });
+  it('journey stages are stable per level and differ between levels', () => {
+    expect(journeyStage(12)).toEqual(journeyStage(12));
+    expect(journeyStage(12).seed).not.toBe(journeyStage(13).seed);
+    expect(journeyStage(1).config.shells[0].counts).toEqual([3, 3, 3]);
+    expect(journeyStage(25).config.shells.length).toBe(2);
+  });
+  it('the Daily Cube depends only on the UTC date', () => {
+    expect(dailyKey(new Date('2026-11-27T23:59:59Z'))).toBe('2026-11-27');
+    expect(dailyKey(new Date('2026-11-28T00:00:00Z'))).toBe('2026-11-28');
+    expect(dailyStage('2026-11-27')).toEqual(dailyStage('2026-11-27'));
+    expect(dailyStage('2026-11-27').seed).not.toBe(dailyStage('2026-11-28').seed);
+    expect(dailyStage('2026-11-27').config.shells.length).toBe(2);
+    const stage = generateStage(dailyStage('2026-11-27').seed, dailyStage('2026-11-27').config, { beams: [30] });
+    expect(stage).toEqual(generateStage(dailyStage('2026-11-27').seed, dailyStage('2026-11-27').config, { beams: [30] }));
+  });
+  it('counts days for streaks', () => {
+    expect(daysBetween('2026-11-27', '2026-11-28')).toBe(1);
+    expect(daysBetween('2026-12-31', '2027-01-01')).toBe(1);
+    expect(daysBetween('2026-11-27', '2026-11-27')).toBe(0);
+  });
+  it('awards stars against par', () => {
+    expect(starsFor(5, 5)).toBe(3);
+    expect(starsFor(4, 5)).toBe(3);
+    expect(starsFor(7, 5)).toBe(2);
+    expect(starsFor(8, 5)).toBe(1);
+    expect(starsFor(9, 5, 2)).toBe(2);
+  });
+  it('builds a spoiler-free share string', () => {
+    const text = shareString('2026-11-27', 4, 4, 3, [0, 1, 2, 3]);
+    expect(text).toContain('MELTCUBE Daily 2026-11-27');
+    expect(text).toContain('★★★ 4 twists (par 4)');
+    expect(text.split('\n')[2]).toBe('▫️🟡🟠🔴');
   });
 });

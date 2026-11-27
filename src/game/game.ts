@@ -1,81 +1,197 @@
-/** Game controller: wires the session (rules), the 3D view, input, HUD and hints together. */
+/** Game controller: wires saves, stages, the session (rules), the 3D view, input, UI and hints together. */
 
-import { type Level } from '../core/generator';
-import { TWIST_CELLS, twistAxis, twistDir, twistLayer } from '../core/lattice';
-import { type MovePreview, boardKey, boardToString, legalTwists, makeMove, moveDown, moveTwist, previewMove } from '../core/rules';
+import { type Stage } from '../core/generator';
+import { LEVELS_PER_CHAPTER, chapterIndex, chapterOf, dailyKey, shareString } from '../core/journey';
+import { TWIST_CELLS, TWIST_PERM, twistAxis, twistDir, twistLayer } from '../core/lattice';
+import { hashSeed } from '../core/rng';
+import { type MovePreview, blobCount, boardKey, boardToString, legalTwists, makeMove, moveDown, moveTwist, previewMove } from '../core/rules';
 import { WORLD_NAMES } from './assets';
 import { Haptics, Sfx } from './audio';
-import { Hud, type HudHost } from './hud';
 import { Input, type InputHost } from './input';
+import { Save, type Settings } from './save';
 import { Session } from './session';
 import { SolverClient } from './solverClient';
-import { CubeView } from './view';
+import { PACK_SIZE, Stages } from './stages';
+import { type LevelTile, Ui, type UiHost } from './ui';
+import { type CubeView } from './view';
 
 const IDLE_HINT_MS = 8000;
 
 const TIPS: Record<number, string> = {
-  0: 'Drag a blob to twist its slice. Three of a colour touching melt away.',
-  1: 'Drag empty space to spin the cube. The lit plate marks DOWN: blobs fall that way after each twist.',
-  2: 'Never leave 1 or 2 of a colour behind. Hold a twist to preview it: grey blobs would be stranded.',
+  1: 'Drag a blob to twist its slice. Three of a colour touching melt away.',
+  2: 'Drag empty space to spin the cube. The lit plate marks DOWN: blobs fall that way after each twist.',
+  3: 'Never leave 1 or 2 of a colour behind. Hold a twist to preview it: grey blobs would be stranded.',
 };
 
-export class Game implements InputHost, HudHost {
-  private view: CubeView;
-  private hud: Hud;
-  private input: Input;
-  private solver = new SolverClient();
+type Mode = { kind: 'journey'; level: number } | { kind: 'daily'; key: string };
+
+export class Game implements InputHost, UiHost {
+  readonly save = new Save();
   readonly sfx = new Sfx();
   readonly haptics = new Haptics();
-  private warned = false;
-  private levels: Level[];
-  private levelIndex = 0;
-  private session!: Session;
+  private view: CubeView;
+  private ui: Ui;
+  private input: Input;
+  private solver = new SolverClient();
+  private stages: Stages;
+  private session: Session | null = null;
+  private mode: Mode | null = null;
   private busy = false;
+  private warned = false;
   private lastActivity = performance.now();
   private idleHintShown = false;
   private hintToken = 0;
+  private loadToken = 0;
+  private systemReducedMotion: boolean;
+  /** Dev and test switch (?unlock=1): every level can be started. */
+  unlockAll = false;
+  /** Smoothed real frame time in milliseconds. */
+  frameMs = 16;
 
-  constructor(view: CubeView, levels: Level[]) {
+  constructor(view: CubeView) {
     this.view = view;
-    this.levels = levels;
-    this.hud = new Hud(this);
+    this.systemReducedMotion = view.reduceMotion;
+    this.stages = new Stages(this.solver, this.save);
+    this.ui = new Ui(this);
     this.input = new Input(view, this);
-    const fit = (): void => {
-      const { top, bottom } = this.hud.insets();
-      this.view.setInsets(top, bottom);
-    };
-    window.addEventListener('resize', fit);
-    fit();
+    window.addEventListener('resize', () => this.fit());
+    this.applySettings();
   }
 
-  // ------------------------------------------------------------ levels
+  private fit(): void {
+    const { top, bottom } = this.ui.insets();
+    this.view.setInsets(top, bottom);
+  }
 
-  loadLevel(index: number): void {
-    this.levelIndex = ((index % this.levels.length) + this.levels.length) % this.levels.length;
-    const level = this.levels[this.levelIndex];
-    this.session = new Session(level);
-    this.view.setWorld(WORLD_NAMES[Math.floor(this.levelIndex / 10) % WORLD_NAMES.length]);
-    this.hud.setLevel(this.levelIndex + 1, this.levels.length, level.counts, level.par, level.parProven);
-    this.hud.hideWin();
-    this.syncView();
-    const tip = TIPS[this.levelIndex];
-    if (tip) this.hud.toast(tip, 7000);
-    else this.hud.clearToast();
-    try {
-      localStorage.setItem('meltcube.greybox.level', String(this.levelIndex));
-    } catch {
-      // Storage can be unavailable (private mode); the game works without it.
+  private applySettings(): void {
+    const s = this.save.settings;
+    this.sfx.enabled = s.sound;
+    this.haptics.enabled = s.haptics;
+    this.view.reduceMotion = s.reduceMotion ?? this.systemReducedMotion;
+    if (s.quality !== 'auto') this.view.setQuality(s.quality);
+    this.ui.setSettings(s, this.systemReducedMotion);
+  }
+
+  // -------------------------------------------------------------- home
+
+  /** Show the home screen, with the next journey cube turning quietly behind the menu. */
+  showHome(): void {
+    this.loadToken++;
+    this.hintToken++;
+    this.session = null;
+    this.mode = null;
+    this.view.setGhost(null);
+    this.view.setWiggle(null);
+    this.view.setShimmer(null);
+    const next = this.nextLevel();
+    const key = dailyKey(new Date());
+    const daily = this.save.dailyResult(key);
+    this.ui.setHome({
+      nextLevel: next,
+      chapterName: chapterOf(next).name,
+      totalStars: this.save.totalStars,
+      dailyKey: key,
+      dailyDone: daily ? { stars: daily.stars, twists: daily.twists, par: daily.par } : null,
+      streak: this.save.streakOn(key),
+      bestStreak: this.save.bestStreak,
+    });
+    this.refreshLevels();
+    this.ui.show('home');
+    this.fit();
+    this.view.setWorld(WORLD_NAMES[chapterIndex(next) % WORLD_NAMES.length]);
+    if (this.stages.journeyReady(next)) {
+      const token = this.loadToken;
+      void this.stages.journey(next).then((stage) => {
+        if (token === this.loadToken) this.view.setBoard(new Session(stage).board);
+      });
     }
   }
 
-  /** Rebuild the view from the session (level start, restart, rewind). Instant, so restart is immediate. */
-  private syncView(): void {
+  /** The level "Journey" continues from: the first uncleared one. */
+  private nextLevel(): number {
+    return this.save.unlocked;
+  }
+
+  private refreshLevels(): void {
+    const unlocked = this.save.unlocked;
+    // Show whole chapters: everything in the pack, or further if the player is beyond it.
+    const shown = Math.max(PACK_SIZE, Math.ceil(unlocked / LEVELS_PER_CHAPTER) * LEVELS_PER_CHAPTER);
+    const tiles: LevelTile[] = [];
+    for (let level = 1; level <= shown; level++) {
+      tiles.push({ level, stars: this.save.journeyStars(level), locked: !this.unlockAll && level > unlocked });
+    }
+    this.ui.setLevels(tiles, unlocked);
+  }
+
+  // ------------------------------------------------------------ stages
+
+  async playJourney(level: number): Promise<void> {
+    if (!this.unlockAll && level > this.save.unlocked) return;
+    const token = ++this.loadToken;
+    if (!this.stages.journeyReady(level)) this.ui.setLoading(`Forming level ${level}`);
+    try {
+      const stage = await this.stages.journey(level);
+      if (token !== this.loadToken) return;
+      this.startStage(stage, { kind: 'journey', level });
+    } finally {
+      if (token === this.loadToken) this.ui.setLoading(null);
+    }
+  }
+
+  async playDaily(key = dailyKey(new Date())): Promise<void> {
+    const token = ++this.loadToken;
+    this.ui.setLoading("Forming today's cube");
+    try {
+      const stage = await this.stages.daily(key);
+      if (token !== this.loadToken) return;
+      this.startStage(stage, { kind: 'daily', key });
+    } finally {
+      if (token === this.loadToken) this.ui.setLoading(null);
+    }
+  }
+
+  private startStage(stage: Stage, mode: Mode): void {
+    this.mode = mode;
+    this.session = new Session(stage);
+    const parProven = stage.shells.every((s) => s.parProven);
+    if (mode.kind === 'journey') {
+      const chapter = chapterOf(mode.level);
+      this.view.setWorld(WORLD_NAMES[chapterIndex(mode.level) % WORLD_NAMES.length]);
+      this.ui.setStage(`Level ${mode.level}`, chapter.name, stage.par, parProven);
+    } else {
+      this.view.setWorld(WORLD_NAMES[hashSeed(mode.key) % WORLD_NAMES.length]);
+      this.ui.setStage('Daily Cube', mode.key, stage.par, parProven);
+    }
+    this.ui.show('game');
+    this.fit();
+    this.syncView(true);
+    this.ui.clearToast();
+    if (mode.kind === 'journey') {
+      const firstOfChapter = (mode.level - 1) % LEVELS_PER_CHAPTER === 0;
+      const tip = TIPS[mode.level] ?? (firstOfChapter ? chapterOf(mode.level).intro : null);
+      if (tip) this.ui.toast(tip, 7000);
+    } else {
+      this.ui.toast('Everyone gets this same cube today. Two shells.', 5000);
+    }
+  }
+
+  /** Rebuild the view from the session (stage start, restart, rewind). Instant, so restart is immediate. */
+  private syncView(form = false): void {
+    const session = this.session;
+    if (!session) return;
     this.hintToken++;
-    this.view.setBoard(this.session.board);
-    this.view.setDeadColours(this.session.stranded);
-    this.hud.setProgress(this.session.twists, this.session.timelineLength);
-    this.hud.setDead(this.session.dead);
-    this.hud.setPreview('');
+    if (form) {
+      // The idle-hint clock starts once the cube has finished forming.
+      void this.view.formBoard(session.board).then(() => session === this.session && this.touch());
+    } else {
+      this.view.setBoard(session.board);
+    }
+    this.view.setDeadColours(session.stranded);
+    this.ui.hideWin();
+    this.ui.setShells(session.shellIndex, session.shellCount);
+    this.ui.setProgress(session.twists, session.shellTwists, session.timelineLength);
+    this.ui.setDead(session.dead);
+    this.ui.setPreview('');
     this.touch();
   }
 
@@ -90,7 +206,7 @@ export class Game implements InputHost, HudHost {
   // ------------------------------------------------------- input host
 
   canTwist(): boolean {
-    return !this.busy && !this.session.cleared;
+    return this.session !== null && this.ui.inGame && !this.busy && !this.session.shellCleared;
   }
 
   onActivity(): void {
@@ -105,23 +221,24 @@ export class Game implements InputHost, HudHost {
   }
 
   onTwistPreview(twist: number | null): void {
-    if (twist === null) {
+    const session = this.session;
+    if (twist === null || !session) {
       this.view.setGhost(null);
-      this.hud.setPreview('');
+      this.ui.setPreview('');
       this.warned = false;
       return;
     }
-    const p = this.session.preview(makeMove(twist, this.view.down));
+    const p = session.preview(makeMove(twist, this.view.down));
     this.view.setGhost({
       popped: new Map(p.popped.map((x) => [x.origin, x.step])),
       stranded: new Set(p.stranded),
     });
     if (p.stranded.length > 0 && !this.warned) this.sfx.warn();
     this.warned = p.stranded.length > 0;
-    if (p.stranded.length > 0) this.hud.setPreview('Would strand a colour', true);
-    else if (p.result.popped === 0) this.hud.setPreview('Nothing melts');
-    else if (p.result.steps > 1) this.hud.setPreview(`Melts ${p.result.popped}, chain x${p.result.steps}`);
-    else this.hud.setPreview(`Melts ${p.result.popped}`);
+    if (p.stranded.length > 0) this.ui.setPreview('Would strand a colour', true);
+    else if (p.result.popped === 0) this.ui.setPreview('Nothing melts');
+    else if (p.result.steps > 1) this.ui.setPreview(`Melts ${p.result.popped}, chain x${p.result.steps}`);
+    else this.ui.setPreview(`Melts ${p.result.popped}`);
   }
 
   onTwistCommit(twist: number): void {
@@ -132,7 +249,7 @@ export class Game implements InputHost, HudHost {
     this.busy = true;
     this.warned = false;
     this.view.setGhost(null);
-    this.hud.setPreview('');
+    this.ui.setPreview('');
     this.sfx.cancel();
     void this.view.animateSlice(0, 160).then(() => {
       this.view.setSlice(null);
@@ -141,22 +258,24 @@ export class Game implements InputHost, HudHost {
   }
 
   private async commit(twist: number): Promise<void> {
+    const session = this.session;
+    if (!session) return;
     this.busy = true;
     this.hintToken++;
     this.warned = false;
     this.view.setGhost(null);
-    this.hud.setPreview('');
+    this.ui.setPreview('');
     const down = this.view.down;
     // If there is no drag in progress (bot or hint-driven), start the slice from rest.
     if (this.view.sliceAngle === 0) {
       this.view.setSlice({ axis: twistAxis(twist), layer: twistLayer(twist), angle: 0 });
     }
     await this.view.animateSlice((twistDir(twist) * Math.PI) / 2, 190, true);
-    const result: MovePreview = this.session.commit(makeMove(twist, down));
+    const result: MovePreview = session.commit(makeMove(twist, down));
     this.view.commitTwist(twist);
     this.sfx.snap();
     this.haptics.snap();
-    this.hud.setProgress(this.session.twists, this.session.timelineLength);
+    this.ui.setProgress(session.twists, session.shellTwists, session.timelineLength);
     await this.view.playTrace(
       result.trace,
       {
@@ -167,75 +286,147 @@ export class Game implements InputHost, HudHost {
         onFuse: (step, count) => {
           this.sfx.pop(step, count);
           this.haptics.pop(step);
-          this.hud.showCascade(step);
+          this.ui.showCascade(step);
         },
       },
-      this.session.cleared,
+      session.cleared,
     );
-    if (boardKey(this.view.readBoard()) !== boardKey(this.session.board)) {
+    if (session !== this.session) return; // the player left while the move was resolving
+    if (boardKey(this.view.readBoard()) !== boardKey(session.board)) {
       console.error('view and rules disagree after a move; resyncing');
-      this.view.setBoard(this.session.board);
+      this.view.setBoard(session.board);
     }
-    this.view.setDeadColours(this.session.stranded);
-    this.hud.setDead(this.session.dead);
-    if (this.session.cleared) {
-      this.sfx.win(this.session.stars());
-      this.haptics.win();
-      await this.view.celebrate();
-      this.hud.showWin(
-        this.session.stars(),
-        this.session.twists,
-        this.session.level.par,
-        this.levelIndex === this.levels.length - 1,
-      );
-    } else if (this.session.dead) {
+    this.view.setDeadColours(session.stranded);
+    this.ui.setDead(session.dead);
+    if (session.shellCleared) {
+      await this.view.crumble(); // any stones left behind
+      if (session.cleared) await this.finishStage(session);
+      else await this.nextShell(session);
+    } else if (session.dead) {
       this.sfx.dead();
       this.haptics.dead();
-      this.hud.toast('A colour is stranded with too few blobs to melt. Rewind.', 4500);
+      this.ui.toast('A colour is stranded with too few blobs to melt. Rewind.', 4500);
     }
     this.busy = false;
     this.touch();
   }
 
-  // --------------------------------------------------------- HUD host
+  /** A shell is cleared with more to go: the Core flares and the next shell forms. */
+  private async nextShell(session: Session): Promise<void> {
+    this.sfx.shell();
+    this.haptics.snap();
+    await this.view.shedShell();
+    if (session !== this.session) return;
+    session.advanceShell();
+    this.ui.toast(`Shell ${session.shellIndex + 1} of ${session.shellCount}`, 2200);
+    this.ui.setShells(session.shellIndex, session.shellCount);
+    this.ui.setProgress(session.twists, session.shellTwists, session.timelineLength);
+    await this.view.formBoard(session.board);
+  }
+
+  private async finishStage(session: Session): Promise<void> {
+    const stars = session.stars();
+    const mode = this.mode;
+    this.sfx.win(stars);
+    this.haptics.win();
+    this.ui.setShells(session.shellCount, session.shellCount);
+    let extra = '';
+    let share: string | null = null;
+    let nextLabel = 'Next level';
+    if (mode?.kind === 'journey') {
+      const best = this.save.recordJourney(mode.level, stars, session.twists);
+      if (best && stars === 3) extra = 'Three stars: a perfect melt.';
+      if (mode.level % LEVELS_PER_CHAPTER === 0) {
+        const upcoming = chapterOf(mode.level + 1);
+        extra = `Chapter complete. Next: ${upcoming.name}.`;
+      }
+    } else if (mode?.kind === 'daily') {
+      this.save.recordDaily(mode.key, {
+        stars,
+        twists: session.twists,
+        par: session.stage.par,
+        chain: session.chainLog(),
+        rewinds: session.rewinds,
+      });
+      const streak = this.save.streakOn(mode.key);
+      extra = streak > 1 ? `Daily streak: ${streak} days.` : 'Come back tomorrow for a new cube.';
+      share = shareString(mode.key, session.twists, session.stage.par, stars, session.chainLog());
+      nextLabel = 'Home';
+    }
+    await this.view.celebrate();
+    if (session !== this.session) return;
+    this.ui.showWin({ stars, twists: session.twists, par: session.stage.par, extra, nextLabel, share });
+  }
+
+  // ---------------------------------------------------------- UI host
+
+  onUiTap(): void {
+    this.sfx.unlock();
+    this.sfx.ui();
+  }
+
+  onPlayJourney(level?: number): void {
+    void this.playJourney(level ?? this.nextLevel());
+  }
+
+  onPlayDaily(): void {
+    void this.playDaily();
+  }
+
+  onBack(): void {
+    this.showHome();
+  }
 
   onScrub(index: number): void {
-    if (this.busy) return;
+    const session = this.session;
+    if (!session || this.busy || session.shellCleared) return;
     this.sfx.unlock();
-    if (index !== this.session.twists) this.sfx.rewind();
-    this.session.jump(index);
-    this.hud.hideWin();
+    if (index !== session.shellTwists) this.sfx.rewind();
+    session.jump(index);
     this.syncView();
   }
 
   onUndo(): void {
-    this.onScrub(this.session.twists - 1);
+    if (this.session) this.onScrub(this.session.shellTwists - 1);
   }
 
   onRestart(): void {
-    if (this.busy) return;
-    this.sfx.unlock();
-    this.sfx.ui();
-    // A fresh session rather than a jump to 0, so the timeline is cleared too.
-    this.restartLevel();
-  }
-
-  private restartLevel(): void {
-    const level = this.levels[this.levelIndex];
-    this.session = new Session(level);
-    this.hud.hideWin();
-    this.syncView();
-  }
-
-  onLevel(delta: number): void {
-    if (this.busy) return;
-    this.sfx.unlock();
-    this.sfx.ui();
-    this.loadLevel(this.levelIndex + delta);
+    const session = this.session;
+    if (!session || this.busy) return;
+    // A fresh session rather than a jump to 0, so the timeline and banked shells are cleared too.
+    this.session = new Session(session.stage);
+    this.syncView(true);
   }
 
   onNext(): void {
-    this.onLevel(1);
+    if (this.mode?.kind === 'journey') void this.playJourney(this.mode.level + 1);
+    else this.showHome();
+  }
+
+  onShare(): void {
+    const session = this.session;
+    if (!session || this.mode?.kind !== 'daily') return;
+    const text = shareString(this.mode.key, session.twists, session.stage.par, session.stars(), session.chainLog());
+    // The text is also shown on the panel, so it can always be selected and copied by hand.
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => this.ui.setShareStatus('Copied'))
+      .catch(() => this.ui.setShareStatus('Select the text to copy'));
+    if (!navigator.clipboard) this.ui.setShareStatus('Select the text to copy');
+  }
+
+  onSettings(patch: Partial<Settings>): void {
+    this.save.updateSettings(patch);
+    this.applySettings();
+    if (patch.sound) {
+      this.sfx.unlock();
+      this.sfx.ui();
+    }
+  }
+
+  onResetProgress(): void {
+    this.save.reset();
+    this.refreshLevels();
   }
 
   onHint(): void {
@@ -246,23 +437,24 @@ export class Game implements InputHost, HudHost {
 
   /** Hint ladder, rung 2: show the solver's next move. */
   private async showSolverHint(): Promise<void> {
-    if (this.busy || this.session.cleared) return;
+    const session = this.session;
+    if (!session || this.busy || session.shellCleared) return;
     this.sfx.unlock();
     this.touch();
-    if (this.session.dead) {
-      this.hud.toast('No way through from here: a colour is stranded. Rewind.', 4000);
+    if (session.dead) {
+      this.ui.toast('No way through from here: a colour is stranded. Rewind.', 4000);
       return;
     }
     const token = ++this.hintToken;
-    let move = this.session.nextOnParLine();
+    let move = session.nextOnParLine();
     if (move === null) {
-      const moves = await this.solver.solve(this.session.board);
+      const moves = await this.solver.solve(session.board);
       if (token !== this.hintToken) return; // the board changed while the solver ran
       move = moves && moves.length > 0 ? moves[0] : null;
     }
     if (move === null) {
-      this.hud.toast('The solver cannot find a way through from here. Rewind.', 4000);
-      this.hud.setDead(true);
+      this.ui.toast('The solver cannot find a way through from here. Rewind.', 4000);
+      this.ui.setDead(true);
       return;
     }
     this.busy = true;
@@ -271,15 +463,15 @@ export class Game implements InputHost, HudHost {
     if (token !== this.hintToken) return;
     this.view.setWiggle(moveTwist(move));
     this.sfx.hint();
-    this.hud.toast('Twist the rocking slice the way it leans.', 5000);
+    this.ui.toast('Twist the rocking slice the way it leans.', 5000);
     this.touch();
   }
 
   /** Hint ladder, rung 1: after a pause, shimmer a slice that would fuse something. */
-  private showIdleHint(): void {
+  private showIdleHint(session: Session): void {
     this.idleHintShown = true;
-    if (this.session.dead) return; // the rewind control is already pulsing
-    const board = this.session.board;
+    if (session.dead) return; // the rewind control is already pulsing
+    const board = session.board;
     let best: { twist: number; popped: number } | null = null;
     for (const twist of legalTwists(board)) {
       const p = previewMove(board, makeMove(twist, this.view.down));
@@ -287,55 +479,71 @@ export class Game implements InputHost, HudHost {
       if (!best || p.result.popped > best.popped) best = { twist, popped: p.result.popped };
     }
     if (best) this.view.setShimmer(best.twist);
-    else this.hud.toast('Nothing melts cleanly from this tilt. Spin the cube so another face is down.', 5000);
+    else this.ui.toast('Nothing melts cleanly from this tilt. Spin the cube so another face is down.', 5000);
   }
 
   // ------------------------------------------------------------- frame
 
-  /** Smoothed real frame time in milliseconds. */
-  frameMs = 16;
-
   frame(dtMs: number): void {
+    const session = this.session;
     const idle = performance.now() - this.lastActivity;
-    if (!this.idleHintShown && !this.busy && !this.input.active && !this.session.cleared && idle > IDLE_HINT_MS) {
-      this.showIdleHint();
+    if (session && this.ui.inGame && !this.idleHintShown && !this.busy && !this.input.active && !session.shellCleared && idle > IDLE_HINT_MS) {
+      this.showIdleHint(session);
     }
     this.view.render(dtMs);
   }
 
   // ------------------------------------------------- automation hooks
 
-  /** Read-only state plus helpers for automated playtests (tools/e2e.mjs). */
+  /** Read-only state plus helpers for automated playtests (tools/e2e.cjs). */
   debug() {
     return {
-      state: () => ({
-        level: this.levelIndex,
-        board: boardToString(this.session.board),
-        viewBoard: boardToString(this.view.readBoard()),
-        twists: this.session.twists,
-        timeline: this.session.timelineLength,
-        down: this.view.down,
-        busy: this.busy || this.view.tweens.busy,
-        cleared: this.session.cleared,
-        dead: this.session.dead,
-        par: this.session.level.par,
-        solution: this.session.level.solution,
-        backend: this.view.backend,
-        shimmering: this.view.shimmerCount,
-        feel: this.view.feelState(),
-        art: this.view.artState(),
-        frameMs: this.frameMs,
-        audio: this.sfx.state,
-        reduceMotion: this.view.reduceMotion,
-      }),
+      state: () => {
+        const s = this.session;
+        return {
+          screen: this.ui.inGame ? 'game' : 'menu',
+          mode: this.mode,
+          board: s ? boardToString(s.board) : '',
+          viewBoard: boardToString(this.view.readBoard()),
+          blobs: s ? blobCount(s.board) : 0,
+          twists: s?.twists ?? 0,
+          shellTwists: s?.shellTwists ?? 0,
+          timeline: s?.timelineLength ?? 0,
+          shell: s?.shellIndex ?? 0,
+          shells: s?.shellCount ?? 0,
+          down: this.view.down,
+          busy: this.busy || this.view.tweens.busy,
+          cleared: s?.cleared ?? false,
+          shellCleared: s?.shellCleared ?? false,
+          dead: s?.dead ?? false,
+          par: s?.stage.par ?? 0,
+          solution: s?.shell.solution ?? [],
+          backend: this.view.backend,
+          shimmering: this.view.shimmerCount,
+          feel: this.view.feelState(),
+          art: this.view.artState(),
+          audio: this.sfx.state,
+          reduceMotion: this.view.reduceMotion,
+          frameMs: this.frameMs,
+          unlocked: this.save.unlocked,
+          streak: this.save.streakOn(dailyKey(new Date())),
+        };
+      },
+      blobs: () => this.view.blobState(),
       orient: (down: number) => this.view.orientDown(down, 200),
       /** What the rules say a move would do from the current board. */
       preview: (twist: number, down: number) => {
-        const p = previewMove(this.session.board, makeMove(twist, down));
-        return { board: boardToString(p.board), popped: p.result.popped, steps: p.result.steps, stranded: p.stranded.length };
+        const p = previewMove(this.session!.board, makeMove(twist, down));
+        return {
+          board: boardToString(p.board),
+          popped: p.result.popped,
+          steps: p.result.steps,
+          stranded: p.stranded.length,
+          clears: blobCount(p.board) === 0,
+        };
       },
-      legalTwists: () => legalTwists(this.session.board),
-      solve: () => this.solver.solve(this.session.board),
+      legalTwists: () => (this.session ? legalTwists(this.session.board) : []),
+      solve: () => (this.session ? this.solver.solve(this.session.board) : Promise.resolve(null)),
       blobScreen: (cell: number) => this.view.blobScreen(cell),
       pick: (x: number, y: number) => {
         const hit = this.view.pick(x, y);
@@ -347,7 +555,10 @@ export class Game implements InputHost, HudHost {
        * is reachable from the current view.
        */
       gesture: (twist: number, lengthPx = 150) => {
-        for (const cell of TWIST_CELLS[twist]) {
+        // Prefer a blob that actually travels; the slice's centre blob only spins in place.
+        const perm = TWIST_PERM[twist];
+        const cells = [...TWIST_CELLS[twist]].sort((a, b) => Number(perm[a] === a) - Number(perm[b] === b));
+        for (const cell of cells) {
           const at = this.view.blobScreen(cell);
           if (!at) continue;
           const hit = this.view.pick(at.x, at.y);
@@ -360,7 +571,7 @@ export class Game implements InputHost, HudHost {
             if (!basis || basis.axis !== twistAxis(twist) || basis.layer !== twistLayer(twist)) continue;
             const angle = (dx * basis.dirX + dy * basis.dirY) / basis.pxPerRad;
             if (Math.sign(angle) !== twistDir(twist) || Math.abs(angle) < 0.9) continue;
-            return { cell, x0: at.x, y0: at.y, x1: at.x + dx, y1: at.y + dy };
+            return { cell, travels: perm[cell] !== cell, x0: at.x, y0: at.y, x1: at.x + dx, y1: at.y + dy };
           }
         }
         return null;

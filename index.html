@@ -4,21 +4,31 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#0a0c14" />
-    <title>MELTCUBE (greybox)</title>
+    <meta name="description" content="MELTCUBE: twist a cube of glossy blobs, melt it away, crack the glowing Core." />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>MELTCUBE</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="app">
       <canvas id="stage"></canvas>
-      <div id="hud">
+
+      <!-- In-game HUD -->
+      <div id="hud" hidden>
         <div id="top">
+          <button id="back" class="icon" aria-label="Back to menu">‹</button>
           <div class="left">
-            <div id="level">Level</div>
-            <div id="profile"></div>
+            <div id="level"></div>
+            <div id="chapter"></div>
           </div>
+          <div id="shells" aria-label="Shells"></div>
           <div class="right">
             <div class="count"><b id="twists">0</b> twists</div>
-            <div id="par">par</div>
+            <div id="par"></div>
           </div>
         </div>
         <div id="cascade"></div>
@@ -31,24 +41,84 @@
             <span id="scrubLabel">0 / 0</span>
           </div>
           <div id="actions">
-            <button id="prevLevel" aria-label="Previous level">‹</button>
             <button id="restart">Restart</button>
             <button id="hint">Hint</button>
-            <button id="nextLevel" aria-label="Next level">›</button>
           </div>
         </div>
         <div id="win" hidden>
           <div class="panel">
             <div id="winStars"></div>
-            <div class="title">Core cracked</div>
+            <div class="title" id="winTitle">Core cracked</div>
             <div id="winText"></div>
+            <div id="winExtra"></div>
+            <pre id="shareText" hidden></pre>
             <div class="buttons">
               <button id="winReplay">Replay</button>
-              <button id="winNext" class="primary">Next level</button>
+              <button id="winShare" hidden>Share</button>
+              <button id="winNext" class="primary">Next</button>
             </div>
           </div>
         </div>
       </div>
+
+      <!-- Home -->
+      <div id="home" class="screen" hidden>
+        <div class="brand">
+          <h1>MELT<span>CUBE</span></h1>
+          <p>Twist it. Melt it. Crack the Core.</p>
+        </div>
+        <div class="menu">
+          <button id="playJourney" class="big primary">
+            <span class="label">Journey</span>
+            <span class="sub" id="journeySub"></span>
+          </button>
+          <button id="playDaily" class="big">
+            <span class="label">Daily Cube</span>
+            <span class="sub" id="dailySub"></span>
+          </button>
+          <div class="row">
+            <button id="openLevels">Levels</button>
+            <button id="openSettings">Settings</button>
+          </div>
+          <div id="homeStats"></div>
+        </div>
+      </div>
+
+      <!-- Level select -->
+      <div id="levels" class="screen sheet" hidden>
+        <header>
+          <button class="icon close" data-close aria-label="Back">‹</button>
+          <h2>Levels</h2>
+        </header>
+        <div id="levelGrid" class="scroll"></div>
+      </div>
+
+      <!-- Settings -->
+      <div id="settings" class="screen sheet" hidden>
+        <header>
+          <button class="icon close" data-close aria-label="Back">‹</button>
+          <h2>Settings</h2>
+        </header>
+        <div class="scroll">
+          <label class="setting"><span>Sound</span><input id="setSound" type="checkbox" /></label>
+          <label class="setting"><span>Haptics<small>Vibration, where the device supports it</small></span><input id="setHaptics" type="checkbox" /></label>
+          <label class="setting"><span>Reduce motion<small>No screen shake, flashes or slow motion</small></span><input id="setMotion" type="checkbox" /></label>
+          <label class="setting"><span>Graphics<small>Low turns off bloom and translucency</small></span>
+            <select id="setQuality">
+              <option value="auto">Auto</option>
+              <option value="high">High</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+          <div class="setting">
+            <span>Progress<small id="resetNote">Stars, streak and Daily Cube history on this device</small></span>
+            <button id="resetProgress">Reset</button>
+          </div>
+          <p class="fine">No ads, no timers, no purchases. Your progress stays on this device.</p>
+        </div>
+      </div>
+
+      <div id="loading" hidden><div class="spinner"></div><span id="loadingText">Forming the cube</span></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
