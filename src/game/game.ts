@@ -3,6 +3,7 @@
 import { type Level } from '../core/generator';
 import { TWIST_CELLS, twistAxis, twistDir, twistLayer } from '../core/lattice';
 import { type MovePreview, boardKey, boardToString, legalTwists, makeMove, moveDown, moveTwist, previewMove } from '../core/rules';
+import { Haptics, Sfx } from './audio';
 import { Hud, type HudHost } from './hud';
 import { Input, type InputHost } from './input';
 import { Session } from './session';
@@ -22,6 +23,9 @@ export class Game implements InputHost, HudHost {
   private hud: Hud;
   private input: Input;
   private solver = new SolverClient();
+  readonly sfx = new Sfx();
+  readonly haptics = new Haptics();
+  private warned = false;
   private levels: Level[];
   private levelIndex = 0;
   private session!: Session;
@@ -88,14 +92,21 @@ export class Game implements InputHost, HudHost {
   }
 
   onActivity(): void {
+    this.sfx.unlock(); // browsers only start audio from a user gesture
     this.touch();
     this.view.setWiggle(null);
+  }
+
+  onTwistTick(): void {
+    this.sfx.tick();
+    this.haptics.tick();
   }
 
   onTwistPreview(twist: number | null): void {
     if (twist === null) {
       this.view.setGhost(null);
       this.hud.setPreview('');
+      this.warned = false;
       return;
     }
     const p = this.session.preview(makeMove(twist, this.view.down));
@@ -103,6 +114,8 @@ export class Game implements InputHost, HudHost {
       popped: new Map(p.popped.map((x) => [x.origin, x.step])),
       stranded: new Set(p.stranded),
     });
+    if (p.stranded.length > 0 && !this.warned) this.sfx.warn();
+    this.warned = p.stranded.length > 0;
     if (p.stranded.length > 0) this.hud.setPreview('Would strand a colour', true);
     else if (p.result.popped === 0) this.hud.setPreview('Nothing melts');
     else if (p.result.steps > 1) this.hud.setPreview(`Melts ${p.result.popped}, chain x${p.result.steps}`);
@@ -115,8 +128,10 @@ export class Game implements InputHost, HudHost {
 
   onTwistCancel(): void {
     this.busy = true;
+    this.warned = false;
     this.view.setGhost(null);
     this.hud.setPreview('');
+    this.sfx.cancel();
     void this.view.animateSlice(0, 160).then(() => {
       this.view.setSlice(null);
       this.busy = false;
@@ -126,6 +141,7 @@ export class Game implements InputHost, HudHost {
   private async commit(twist: number): Promise<void> {
     this.busy = true;
     this.hintToken++;
+    this.warned = false;
     this.view.setGhost(null);
     this.hud.setPreview('');
     const down = this.view.down;
@@ -133,11 +149,27 @@ export class Game implements InputHost, HudHost {
     if (this.view.sliceAngle === 0) {
       this.view.setSlice({ axis: twistAxis(twist), layer: twistLayer(twist), angle: 0 });
     }
-    await this.view.animateSlice((twistDir(twist) * Math.PI) / 2, 170, true);
+    await this.view.animateSlice((twistDir(twist) * Math.PI) / 2, 190, true);
     const result: MovePreview = this.session.commit(makeMove(twist, down));
     this.view.commitTwist(twist);
+    this.sfx.snap();
+    this.haptics.snap();
     this.hud.setProgress(this.session.twists, this.session.timelineLength);
-    await this.view.playTrace(result.trace, (step) => this.hud.showCascade(step));
+    await this.view.playTrace(
+      result.trace,
+      {
+        onLand: (count) => {
+          this.sfx.land(count);
+          this.haptics.land();
+        },
+        onFuse: (step, count) => {
+          this.sfx.pop(step, count);
+          this.haptics.pop(step);
+          this.hud.showCascade(step);
+        },
+      },
+      this.session.cleared,
+    );
     if (boardKey(this.view.readBoard()) !== boardKey(this.session.board)) {
       console.error('view and rules disagree after a move; resyncing');
       this.view.setBoard(this.session.board);
@@ -145,6 +177,8 @@ export class Game implements InputHost, HudHost {
     this.view.setDeadColours(this.session.stranded);
     this.hud.setDead(this.session.dead);
     if (this.session.cleared) {
+      this.sfx.win(this.session.stars());
+      this.haptics.win();
       await this.view.celebrate();
       this.hud.showWin(
         this.session.stars(),
@@ -153,6 +187,8 @@ export class Game implements InputHost, HudHost {
         this.levelIndex === this.levels.length - 1,
       );
     } else if (this.session.dead) {
+      this.sfx.dead();
+      this.haptics.dead();
       this.hud.toast('A colour is stranded with too few blobs to melt. Rewind.', 4500);
     }
     this.busy = false;
@@ -163,6 +199,8 @@ export class Game implements InputHost, HudHost {
 
   onScrub(index: number): void {
     if (this.busy) return;
+    this.sfx.unlock();
+    if (index !== this.session.twists) this.sfx.rewind();
     this.session.jump(index);
     this.hud.hideWin();
     this.syncView();
@@ -174,6 +212,8 @@ export class Game implements InputHost, HudHost {
 
   onRestart(): void {
     if (this.busy) return;
+    this.sfx.unlock();
+    this.sfx.ui();
     // A fresh session rather than a jump to 0, so the timeline is cleared too.
     this.restartLevel();
   }
@@ -187,6 +227,8 @@ export class Game implements InputHost, HudHost {
 
   onLevel(delta: number): void {
     if (this.busy) return;
+    this.sfx.unlock();
+    this.sfx.ui();
     this.loadLevel(this.levelIndex + delta);
   }
 
@@ -203,6 +245,7 @@ export class Game implements InputHost, HudHost {
   /** Hint ladder, rung 2: show the solver's next move. */
   private async showSolverHint(): Promise<void> {
     if (this.busy || this.session.cleared) return;
+    this.sfx.unlock();
     this.touch();
     if (this.session.dead) {
       this.hud.toast('No way through from here: a colour is stranded. Rewind.', 4000);
@@ -225,6 +268,7 @@ export class Game implements InputHost, HudHost {
     this.busy = false;
     if (token !== this.hintToken) return;
     this.view.setWiggle(moveTwist(move));
+    this.sfx.hint();
     this.hud.toast('Twist the rocking slice the way it leans.', 5000);
     this.touch();
   }
@@ -273,6 +317,9 @@ export class Game implements InputHost, HudHost {
         solution: this.session.level.solution,
         backend: this.view.backend,
         shimmering: this.view.shimmerCount,
+        feel: this.view.feelState(),
+        audio: this.sfx.state,
+        reduceMotion: this.view.reduceMotion,
       }),
       orient: (down: number) => this.view.orientDown(down, 200),
       /** What the rules say a move would do from the current board. */

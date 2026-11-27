@@ -1,6 +1,7 @@
 /**
- * Greybox 3D view of the cube: plain spheres, a Core, and a plate marking "down".
- * Owns all Three.js state. Game rules live in src/core; this file only draws and picks.
+ * 3D view of the cube. Owns all Three.js state: blobs, the Core, the plate marking "down",
+ * picking, and the "feel" layer (squash-and-stretch, hit-stop, particles, shake, camera punch).
+ * Game rules live in src/core; this file only draws, animates and picks.
  */
 
 import * as THREE from 'three/webgpu';
@@ -13,6 +14,7 @@ import {
   TWIST_CELLS,
   TWIST_PERM,
   cellCoords,
+  downAxis,
   downVector,
   twistAxis,
   twistDir,
@@ -32,6 +34,8 @@ const YAW = THREE.MathUtils.degToRad(-35);
 /** Where the "down" face should point on screen when the view is squared up: down and slightly away. */
 const DOWN_TARGET = new THREE.Vector3(0, -Math.cos(PITCH), -Math.sin(PITCH));
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+const MAX_PARTICLES = 360;
+const BACKGROUND = new THREE.Color(0x0a0c14);
 
 export interface Hit {
   cell: number;
@@ -58,11 +62,20 @@ interface BlobView {
   cell: number;
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
-  /** Rest position in cube-local space (tweened while falling). */
+  /** Rest position in cube-local space (tweened while falling or fusing). */
   pos: THREE.Vector3;
   scale: number;
   flash: number;
   phase: number;
+  /** Squash-and-stretch: a damped spring on the scale along `stretchAxis` (1 = round). */
+  stretch: number;
+  stretchVel: number;
+  stretchAxis: THREE.Vector3;
+  falling: boolean;
+  /** Where the eyes are looking, -1..1 on screen x/y. */
+  lookX: number;
+  lookY: number;
+  blinkAt: number;
 }
 
 export interface GhostState {
@@ -71,6 +84,15 @@ export interface GhostState {
   /** Pre-move cells of blobs the move would leave stranded. */
   stranded: Set<number>;
 }
+
+/** Feel callbacks: the controller turns these into sound and haptics. */
+export interface TraceFeel {
+  onLand(count: number): void;
+  /** Fired at the instant of the pop. `final` means this pop clears the board. */
+  onFuse(step: number, count: number, final: boolean): void;
+}
+
+const realWait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const cellPosition = (cell: number, out = new THREE.Vector3()): THREE.Vector3 => {
   const c = cellCoords(cell);
@@ -83,10 +105,13 @@ export class CubeView {
   /** The lattice face currently nearest the bottom of the screen. */
   down = DOWN_NEG_Y;
   backend = 'unknown';
+  /** Disables shake, flashes, camera punch and slow motion. */
+  reduceMotion = false;
 
   private renderer!: THREE.WebGPURenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+  private cameraDistance = 20;
   private cube = new THREE.Group();
   private blobs: (BlobView | null)[] = new Array(CELLS).fill(null);
   private dying: BlobView[] = [];
@@ -95,10 +120,33 @@ export class CubeView {
   private coreMaterial!: THREE.MeshStandardMaterial;
   private plate!: THREE.Mesh;
   private plateMaterial!: THREE.MeshBasicMaterial;
-  private plateEdge!: THREE.LineSegments;
   private plateFlash = 0;
   private raycaster = new THREE.Raycaster();
   private time = 0;
+
+  // Eyes: two instanced meshes (whites and pupils) shared by all blobs.
+  private eyeWhites!: THREE.InstancedMesh;
+  private eyePupils!: THREE.InstancedMesh;
+  private pointerWorld: THREE.Vector3 | null = null;
+
+  // Particles: one instanced mesh, simulated on the CPU in cube-local space.
+  private particles!: THREE.InstancedMesh;
+  private pPos = new Float32Array(MAX_PARTICLES * 3);
+  private pVel = new Float32Array(MAX_PARTICLES * 3);
+  private pLife = new Float32Array(MAX_PARTICLES);
+  private pMax = new Float32Array(MAX_PARTICLES);
+  private pSize = new Float32Array(MAX_PARTICLES);
+  private pNext = 0;
+
+  // Feel state.
+  private freezeUntil = 0;
+  private slowUntil = 0;
+  private slowScale = 1;
+  private shake = 0;
+  private punch = 0;
+  private flashLevel = 0;
+  private flashColour = new THREE.Color(0xffffff);
+  private lastSliceAngle = 0;
 
   private slice: { axis: Axis; layer: number; angle: number } | null = null;
   private wiggle: { axis: Axis; layer: number; dir: number; start: number } | null = null;
@@ -112,17 +160,18 @@ export class CubeView {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+    this.reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   }
 
-  async init(): Promise<void> {
+  async init(forceWebGL = false): Promise<void> {
     // WebGPURenderer falls back to its WebGL 2 backend automatically when WebGPU is unavailable.
-    this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: true });
+    this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: true, forceWebGL });
     await this.renderer.init();
     const backend = this.renderer.backend as unknown as { isWebGPUBackend?: boolean };
     this.backend = backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.scene.background = new THREE.Color(0x0a0c14);
+    this.scene.background = BACKGROUND.clone();
 
     this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1c2a, 1.4));
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -155,13 +204,47 @@ export class CubeView {
     });
     const plateGeometry = new THREE.PlaneGeometry(3.3, 3.3);
     this.plate = new THREE.Mesh(plateGeometry, this.plateMaterial);
-    this.plateEdge = new THREE.LineSegments(
-      new THREE.EdgesGeometry(plateGeometry),
-      new THREE.LineBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.9 }),
+    this.plate.add(
+      new THREE.LineSegments(
+        new THREE.EdgesGeometry(plateGeometry),
+        new THREE.LineBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.9 }),
+      ),
     );
-    this.plate.add(this.plateEdge);
     this.cube.add(this.plate);
     this.placePlate();
+
+    // Eyes.
+    const maxEyes = (CELLS - 1) * 2;
+    this.eyeWhites = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.105, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }),
+      maxEyes,
+    );
+    this.eyePupils = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.056, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0x0b0d16 }),
+      maxEyes,
+    );
+    for (const mesh of [this.eyeWhites, this.eyePupils]) {
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      this.cube.add(mesh);
+    }
+
+    // Particles.
+    this.particles = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      MAX_PARTICLES,
+    );
+    this.particles.frustumCulled = false;
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const white = new THREE.Color(0xffffff);
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.setMatrixAt(i, zero);
+      this.particles.setColorAt(i, white);
+    }
+    this.cube.add(this.particles);
 
     this.resize();
   }
@@ -185,6 +268,7 @@ export class CubeView {
     const halfVFree = Math.atan(Math.tan(halfV) * (freeH / h));
     const halfH = Math.atan(Math.tan(halfV) * this.camera.aspect);
     const distance = radius / Math.sin(Math.min(halfVFree, halfH));
+    this.cameraDistance = distance;
     this.camera.position.set(0, 0, distance);
     this.camera.lookAt(0, 0, 0);
     this.camera.updateProjectionMatrix();
@@ -206,6 +290,7 @@ export class CubeView {
       if (cell === CORE || colour === 0) continue;
       const material = new THREE.MeshStandardMaterial({ color: PALETTE[colour], roughness: 0.28, metalness: 0.05 });
       const mesh = new THREE.Mesh(this.sphere, material);
+      mesh.matrixAutoUpdate = false;
       const blob: BlobView = {
         colour,
         cell,
@@ -215,11 +300,19 @@ export class CubeView {
         scale: 1,
         flash: 0,
         phase: (cell * 0.618) % 1,
+        stretch: 1,
+        stretchVel: 0,
+        stretchAxis: new THREE.Vector3(0, 1, 0),
+        falling: false,
+        lookX: 0,
+        lookY: 0,
+        blinkAt: this.time + 1 + ((cell * 0.37) % 1) * 4,
       };
       this.cube.add(mesh);
       this.blobs[cell] = blob;
     }
     this.slice = null;
+    this.lastSliceAngle = 0;
     this.wiggle = null;
     this.ghost = null;
     this.shimmer.clear();
@@ -242,7 +335,7 @@ export class CubeView {
 
   // ----------------------------------------------------------- picking
 
-  private localRay(clientX: number, clientY: number): THREE.Ray {
+  private worldRay(clientX: number, clientY: number): THREE.Ray {
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -251,12 +344,24 @@ export class CubeView {
     this.cube.updateMatrixWorld(true);
     this.camera.updateMatrixWorld(true);
     this.raycaster.setFromCamera(ndc, this.camera);
-    return this.raycaster.ray.clone().applyMatrix4(this.cube.matrixWorld.clone().invert());
+    return this.raycaster.ray;
+  }
+
+  /** Tell the blobs where the pointer is so their eyes can follow it. Null = no pointer. */
+  setPointer(clientX: number | null, clientY = 0): void {
+    if (clientX === null) {
+      this.pointerWorld = null;
+      return;
+    }
+    const ray = this.worldRay(clientX, clientY);
+    // Intersect with the plane through the cube's centre that faces the camera.
+    const t = (this.cube.position.z - ray.origin.z) / ray.direction.z;
+    this.pointerWorld = ray.at(t, new THREE.Vector3());
   }
 
   /** The nearest blob under a screen point, with the cell face that was touched. */
   pick(clientX: number, clientY: number): Hit | null {
-    const ray = this.localRay(clientX, clientY);
+    const ray = this.worldRay(clientX, clientY).clone().applyMatrix4(this.cube.matrixWorld.clone().invert());
     const o = [ray.origin.x, ray.origin.y, ray.origin.z];
     const d = [ray.direction.x, ray.direction.y, ray.direction.z];
     let best: Hit | null = null;
@@ -407,17 +512,31 @@ export class CubeView {
   /** Show a slice rotated by `angle` radians about its axis (a drag in progress). Null clears it. */
   setSlice(slice: { axis: Axis; layer: number; angle: number } | null): void {
     this.slice = slice;
+    if (!slice) this.lastSliceAngle = 0;
   }
 
   get sliceAngle(): number {
     return this.slice?.angle ?? 0;
   }
 
-  async animateSlice(to: number, ms: number, overshoot = false): Promise<void> {
+  /**
+   * Swing the slice to `to`. With `snap`, a slice starting near rest first winds up slightly
+   * against the motion (anticipation), and it overshoots before it locks (the snap).
+   */
+  async animateSlice(to: number, ms: number, snap = false): Promise<void> {
     const slice = this.slice;
     if (!slice) return;
+    if (snap && !this.reduceMotion && Math.abs(slice.angle) < 0.35) {
+      const start = slice.angle;
+      const back = start - Math.sign(to - start) * 0.07;
+      await this.tweens.run(55, (t) => (slice.angle = start + (back - start) * t), easeOutCubic);
+    }
     const from = slice.angle;
-    await this.tweens.run(ms, (t) => (slice.angle = from + (to - from) * t), overshoot ? easeOutBack : easeOutCubic);
+    await this.tweens.run(
+      ms,
+      (t) => (slice.angle = from + (to - from) * t),
+      snap && !this.reduceMotion ? easeOutBack : easeOutCubic,
+    );
   }
 
   /** The slice has visually reached 90 degrees: move the blobs to their new cells. */
@@ -436,6 +555,7 @@ export class CubeView {
         if (rotated.distanceTo(cellPosition(to)) > 1e-3) {
           console.error(`twist ${twist}: rendered rotation disagrees with the rules for cell ${cell}`);
         }
+        blob.stretchVel -= 3.5; // squash along the direction of travel as the slice locks
       }
       blob.cell = to;
       cellPosition(to, blob.pos);
@@ -443,62 +563,167 @@ export class CubeView {
     }
     this.blobs = next;
     this.slice = null;
+    this.lastSliceAngle = 0;
+    this.addShake(0.25);
   }
 
-  /** Play the settle and fuse events of a resolved move. */
-  async playTrace(trace: TraceEvent[], onFuse: (step: number, blobs: number) => void): Promise<void> {
-    for (const ev of trace) {
+  /**
+   * Play the settle and fuse events of a resolved move.
+   * `clears` says the move empties the board, so its last pop gets the slow-motion finale.
+   */
+  async playTrace(trace: TraceEvent[], feel: TraceFeel, clears: boolean): Promise<void> {
+    const lastFuse = trace.reduce((last, ev, i) => (ev.type === 'fuse' ? i : last), -1);
+    for (let index = 0; index < trace.length; index++) {
+      const ev = trace[index];
       if (ev.type === 'twist') continue;
-      if (ev.type === 'settle') {
-        const moving: { blob: BlobView; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
-        for (const [from, to] of ev.falls) {
-          const blob = this.blobs[from];
-          if (!blob) {
-            console.error(`settle: no blob at cell ${from}`);
-            continue;
-          }
-          this.blobs[from] = null;
-          this.blobs[to] = blob;
-          blob.cell = to;
-          moving.push({ blob, from: blob.pos.clone(), to: cellPosition(to) });
-        }
-        await this.tweens.run(
-          150,
-          (t) => {
-            for (const m of moving) m.blob.pos.lerpVectors(m.from, m.to, t);
-          },
-          easeInCubic,
-        );
-      } else {
-        const popping: BlobView[] = [];
-        for (const group of ev.groups) {
-          for (const cell of group) {
-            const blob = this.blobs[cell];
-            if (!blob) {
-              console.error(`fuse: no blob at cell ${cell}`);
-              continue;
-            }
-            this.blobs[cell] = null;
-            popping.push(blob);
-          }
-        }
-        this.dying.push(...popping);
-        onFuse(ev.step, popping.length);
-        await this.tweens.run(
-          210,
-          (t) => {
-            for (const blob of popping) {
-              blob.flash = 1 - t;
-              blob.scale = t < 0.35 ? 1 + 0.25 * (t / 0.35) : 1.25 * (1 - (t - 0.35) / 0.65);
-            }
-          },
-          easeOutCubic,
-        );
-        for (const blob of popping) this.disposeBlob(blob);
-        this.dying = this.dying.filter((b) => !popping.includes(b));
-        await this.tweens.wait(50);
-      }
+      if (ev.type === 'settle') await this.playSettle(ev.falls, feel);
+      else await this.playFuse(ev.step, ev.groups, feel, clears && index === lastFuse);
     }
+  }
+
+  private async playSettle(falls: [number, number][], feel: TraceFeel): Promise<void> {
+    const d = downVector(this.down);
+    const moving: { blob: BlobView; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
+    let longest = 0;
+    for (const [from, to] of falls) {
+      const blob = this.blobs[from];
+      if (!blob) {
+        console.error(`settle: no blob at cell ${from}`);
+        continue;
+      }
+      this.blobs[from] = null;
+      this.blobs[to] = blob;
+      blob.cell = to;
+      const target = cellPosition(to);
+      longest = Math.max(longest, blob.pos.distanceTo(target));
+      blob.stretchAxis.set(Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2]));
+      blob.falling = true; // stretches along the fall while in the air
+      moving.push({ blob, from: blob.pos.clone(), to: target });
+    }
+    if (moving.length === 0) return;
+    await this.tweens.run(
+      95 + 55 * longest,
+      (t) => {
+        for (const m of moving) m.blob.pos.lerpVectors(m.from, m.to, t);
+      },
+      easeInCubic,
+    );
+    for (const m of moving) {
+      m.blob.falling = false;
+      m.blob.stretchVel = -7; // squash on landing; the spring wobbles it back
+    }
+    feel.onLand(moving.length);
+    this.addShake(0.12 + 0.03 * moving.length);
+    await this.tweens.wait(70);
+  }
+
+  private async playFuse(step: number, groups: number[][], feel: TraceFeel, final: boolean): Promise<void> {
+    const popping: { blob: BlobView; from: THREE.Vector3; centre: THREE.Vector3 }[] = [];
+    for (const group of groups) {
+      const centre = new THREE.Vector3();
+      const members: BlobView[] = [];
+      for (const cell of group) {
+        const blob = this.blobs[cell];
+        if (!blob) {
+          console.error(`fuse: no blob at cell ${cell}`);
+          continue;
+        }
+        this.blobs[cell] = null;
+        members.push(blob);
+        centre.add(blob.pos);
+      }
+      centre.divideScalar(Math.max(1, members.length));
+      for (const blob of members) popping.push({ blob, from: blob.pos.clone(), centre });
+    }
+    this.dying.push(...popping.map((p) => p.blob));
+
+    // 1. Melt together: the group swells, brightens and leans in toward its centre.
+    await this.tweens.run(
+      110,
+      (t) => {
+        for (const p of popping) {
+          p.blob.flash = t;
+          p.blob.scale = 1 + 0.2 * t;
+          p.blob.pos.lerpVectors(p.from, p.centre, 0.22 * t);
+        }
+      },
+      easeOutCubic,
+    );
+
+    // 2. Hit-stop: hold the frame for 60-90 ms at the moment of impact.
+    feel.onFuse(step, popping.length, final);
+    const hold = Math.min(90, 55 + 10 * step);
+    this.freezeUntil = performance.now() + hold;
+    await realWait(hold);
+
+    // 3. Burst. Everything here scales with the cascade step: the biggest effects are for cascades.
+    const power = Math.min(step, 5);
+    for (const p of popping) {
+      this.emit(p.blob.pos, PALETTE[p.blob.colour], 7 + 3 * power + (final ? 8 : 0), 2.6 + 0.7 * power);
+    }
+    this.addShake(0.35 + 0.4 * power);
+    this.addPunch(0.02 + 0.014 * power);
+    if (step >= 2 || final) this.addFlash(PALETTE[popping[0]?.blob.colour ?? 1], 0.1 + 0.07 * power);
+    if (final && !this.reduceMotion) {
+      // The last pop of the level plays in slow motion.
+      this.slowScale = 0.28;
+      this.slowUntil = performance.now() + 700;
+    }
+    await this.tweens.run(
+      130,
+      (t) => {
+        for (const p of popping) {
+          p.blob.flash = 1;
+          p.blob.scale = 1.2 * (1 - t);
+        }
+      },
+      easeInCubic,
+    );
+    const gone = popping.map((p) => p.blob);
+    for (const blob of gone) this.disposeBlob(blob);
+    this.dying = this.dying.filter((b) => !gone.includes(b));
+    for (const blob of this.blobs) if (blob) blob.stretchVel += 1.5 + 0.4 * power; // neighbours feel the pop
+    await this.tweens.wait(final ? 160 : 70);
+  }
+
+  // ------------------------------------------------------- feel helpers
+
+  private emit(at: THREE.Vector3, colour: number, count: number, speed: number): void {
+    const c = new THREE.Color(colour);
+    const white = new THREE.Color(0xffffff);
+    for (let n = 0; n < count; n++) {
+      const i = this.pNext;
+      this.pNext = (this.pNext + 1) % MAX_PARTICLES;
+      // Random direction on a sphere.
+      const z = Math.random() * 2 - 1;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(1 - z * z);
+      const v = speed * (0.45 + Math.random() * 0.75);
+      this.pPos[i * 3] = at.x + r * Math.cos(a) * 0.2;
+      this.pPos[i * 3 + 1] = at.y + r * Math.sin(a) * 0.2;
+      this.pPos[i * 3 + 2] = at.z + z * 0.2;
+      this.pVel[i * 3] = r * Math.cos(a) * v;
+      this.pVel[i * 3 + 1] = r * Math.sin(a) * v;
+      this.pVel[i * 3 + 2] = z * v;
+      this.pMax[i] = this.pLife[i] = 0.45 + Math.random() * 0.5;
+      this.pSize[i] = 0.05 + Math.random() * 0.07;
+      this.particles.setColorAt(i, Math.random() < 0.25 ? white : c);
+    }
+    if (this.particles.instanceColor) this.particles.instanceColor.needsUpdate = true;
+  }
+
+  private addShake(amount: number): void {
+    if (!this.reduceMotion) this.shake = Math.min(2.2, this.shake + amount);
+  }
+
+  private addPunch(amount: number): void {
+    if (!this.reduceMotion) this.punch = Math.min(0.12, this.punch + amount);
+  }
+
+  private addFlash(colour: number, amount: number): void {
+    if (this.reduceMotion) return;
+    this.flashColour.setHex(colour).lerp(new THREE.Color(0xffffff), 0.5);
+    this.flashLevel = Math.min(0.9, this.flashLevel + amount);
   }
 
   // ----------------------------------------------------------- overlays
@@ -523,6 +748,11 @@ export class CubeView {
     for (const cell of TWIST_CELLS[twist]) if (this.blobs[cell]) this.shimmer.add(cell);
   }
 
+  /** Number of blobs currently shimmering as an idle hint. */
+  get shimmerCount(): number {
+    return this.shimmer.size;
+  }
+
   /** Rock a slice in the direction of a twist (solver hint). Null stops it. */
   setWiggle(twist: number | null): void {
     this.wiggle =
@@ -531,15 +761,26 @@ export class CubeView {
         : { axis: twistAxis(twist), layer: twistLayer(twist), dir: twistDir(twist), start: this.time };
   }
 
-  /** The Core cracks open: a simple greybox burst. */
+  /** The Core cracks open and floods the scene with light. */
   async celebrate(): Promise<void> {
-    await this.tweens.run(700, (t) => (this.coreBurst = t), easeOutCubic);
+    this.addShake(1.2);
+    this.addFlash(0xfff2c4, 0.9);
+    this.emit(new THREE.Vector3(0, 0, 0), 0xfff2c4, 90, 6.5);
+    await this.tweens.run(800, (t) => (this.coreBurst = t), easeOutCubic);
   }
 
   // ------------------------------------------------------------- frame
 
-  render(dtMs: number): void {
-    this.time += dtMs / 1000;
+  render(realDtMs: number): void {
+    // Hit-stop freezes simulated time; slow motion scales it.
+    const now = performance.now();
+    let timeScale = 1;
+    if (now < this.freezeUntil) timeScale = 0;
+    else if (now < this.slowUntil) timeScale = this.slowScale;
+    const dtMs = realDtMs * timeScale;
+    const dt = dtMs / 1000;
+    const realDt = realDtMs / 1000;
+    this.time += dt;
     this.tweens.update(dtMs);
     const t = this.time;
 
@@ -551,30 +792,80 @@ export class CubeView {
       active = { axis: this.wiggle.axis, layer: this.wiggle.layer, angle: this.wiggle.dir * rock * 0.3 };
     }
     const activeCells = active ? TWIST_CELLS[twistId(active.axis, active.layer, 1)] : null;
+    // The angular speed of the turning slice drives the stretch of its blobs.
+    const sliceSpeed = this.slice && dt > 0 ? (this.slice.angle - this.lastSliceAngle) / dt : 0;
+    if (this.slice) this.lastSliceAngle = this.slice.angle;
+
+    // Blobs always face the camera, whatever the cube's orientation.
+    const faceCamera = this.cube.quaternion.clone().invert();
+    const rotation = new THREE.Matrix4().makeRotationFromQuaternion(faceCamera);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(faceCamera);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(faceCamera);
+    const front = new THREE.Vector3(0, 0, 1).applyQuaternion(faceCamera);
+    this.cube.updateMatrixWorld(true);
 
     const colour = new THREE.Color();
     const grey = new THREE.Color(STRANDED_GREY);
+    const pos = new THREE.Vector3();
+    const world = new THREE.Vector3();
+    const tangent = new THREE.Vector3();
+    const scaleVec = new THREE.Vector3();
+    const deform = new THREE.Matrix4();
+    const m = new THREE.Matrix4();
+    const eye = new THREE.Vector3();
+    const maxEyes = this.eyeWhites.instanceMatrix.count;
+    let eyes = 0;
+
     const update = (blob: BlobView, cell: number): void => {
-      blob.mesh.position.copy(blob.pos);
+      pos.copy(blob.pos);
+      let stretchTarget = blob.falling ? 1.2 : 1;
       if (active && activeCells && cell >= 0 && activeCells.includes(cell)) {
-        blob.mesh.position.applyAxisAngle(AXES[active.axis], active.angle);
+        pos.applyAxisAngle(AXES[active.axis], active.angle);
+        if (this.slice && Math.abs(sliceSpeed) > 0.5) {
+          // Stretch along the direction of travel around the slice.
+          tangent.crossVectors(AXES[active.axis], pos);
+          const radius = tangent.length();
+          if (radius > 0.1) {
+            blob.stretchAxis.copy(tangent).divideScalar(radius);
+            stretchTarget = 1 + Math.min(0.24, Math.abs(sliceSpeed) * radius * 0.03);
+          }
+        }
       }
+
+      // Squash-and-stretch: a damped spring toward the target.
+      if (this.reduceMotion) {
+        blob.stretch = 1;
+        blob.stretchVel = 0;
+      } else if (dt > 0) {
+        const accel = -380 * (blob.stretch - stretchTarget) - 17 * blob.stretchVel;
+        blob.stretchVel += accel * dt;
+        blob.stretch = THREE.MathUtils.clamp(blob.stretch + blob.stretchVel * dt, 0.6, 1.5);
+      }
+
+      // Colour, glow and expression by state.
       let scale = blob.scale;
       let emissive = 0.1;
+      let eyeOpen = 1;
+      let eyeSize = 1;
       colour.setHex(PALETTE[blob.colour]);
       const ghostStep = cell >= 0 ? this.ghost?.popped.get(cell) : undefined;
+      const strandedPreview = cell >= 0 && (this.ghost?.stranded.has(cell) ?? false);
+      const isDead = cell >= 0 && this.dead.has(cell);
       if (ghostStep !== undefined) {
         const pulse = 0.5 + 0.5 * Math.sin(t * 11 - ghostStep * 0.9);
         emissive = 0.3 + 0.35 * pulse; // bright, but not so bright that the hue washes out
         scale *= 1.05 + 0.07 * pulse;
-      } else if (cell >= 0 && this.ghost?.stranded.has(cell)) {
+        eyeSize = 1.25; // wide-eyed: they know what is coming
+      } else if (strandedPreview) {
         const blink = 0.5 + 0.5 * Math.sin(t * 9);
         colour.lerp(grey, 0.55 + 0.45 * blink);
         emissive = 0;
         scale *= 0.9;
-      } else if (cell >= 0 && this.dead.has(cell)) {
+        eyeOpen = 0.5;
+      } else if (isDead) {
         colour.lerp(grey, 0.85);
         emissive = 0;
+        eyeOpen = 0.45;
       } else if (cell >= 0 && this.shimmer.has(cell)) {
         emissive = 0.25 + 0.25 * Math.sin(t * 4.5 + blob.phase * 6.28);
       }
@@ -582,13 +873,76 @@ export class CubeView {
       blob.material.color.copy(colour);
       blob.material.emissive.setHex(PALETTE[blob.colour]);
       blob.material.emissiveIntensity = emissive;
-      blob.mesh.scale.setScalar(Math.max(0.0001, scale));
+      scale = Math.max(0.0001, scale);
+
+      // Body matrix = T(pos) * D * R(face) * S, where D stretches along stretchAxis keeping volume.
+      const s = blob.stretch;
+      const k = 1 / Math.sqrt(s);
+      const a = blob.stretchAxis;
+      const e = s - k;
+      deform.set(
+        k + e * a.x * a.x, e * a.x * a.y, e * a.x * a.z, 0,
+        e * a.y * a.x, k + e * a.y * a.y, e * a.y * a.z, 0,
+        e * a.z * a.x, e * a.z * a.y, k + e * a.z * a.z, 0,
+        0, 0, 0, 1,
+      );
+      m.copy(deform).multiply(rotation).scale(scaleVec.set(scale, scale, scale)).setPosition(pos);
+      blob.mesh.matrix.copy(m);
+      blob.mesh.matrixWorldNeedsUpdate = true;
+
+      // Eyes follow the pointer and blink now and then.
+      if (eyes + 2 > maxEyes) return;
+      let targetX = 0.25 * Math.sin(t * 0.7 + blob.phase * 6.28);
+      let targetY = 0.15 * Math.sin(t * 0.5 + blob.phase * 9.1);
+      if (this.pointerWorld) {
+        world.copy(pos).applyMatrix4(this.cube.matrixWorld);
+        const dx = this.pointerWorld.x - world.x;
+        const dy = this.pointerWorld.y - world.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-4) {
+          const reach = Math.min(1, len / 1.6);
+          targetX = (dx / len) * reach;
+          targetY = (dy / len) * reach;
+        }
+      }
+      if (isDead || strandedPreview) targetY = -0.8;
+      const follow = Math.min(1, realDt * 12);
+      blob.lookX += (targetX - blob.lookX) * follow;
+      blob.lookY += (targetY - blob.lookY) * follow;
+      if (t > blob.blinkAt + 0.13) blob.blinkAt = t + 1.8 + Math.random() * 4.5;
+      const lid = t > blob.blinkAt ? 0.12 : eyeOpen;
+      for (const side of [-1, 1]) {
+        // Eye centre in the blob's camera-facing frame, pushed through the same deformation.
+        eye
+          .set(0, 0, 0)
+          .addScaledVector(right, side * 0.15 * scale)
+          .addScaledVector(up, 0.07 * scale)
+          .addScaledVector(front, 0.37 * scale)
+          .applyMatrix4(deform)
+          .add(pos);
+        m.copy(rotation).scale(scaleVec.set(eyeSize * scale, eyeSize * scale * lid, eyeSize * scale)).setPosition(eye);
+        this.eyeWhites.setMatrixAt(eyes, m);
+        eye
+          .addScaledVector(right, blob.lookX * 0.045 * scale)
+          .addScaledVector(up, blob.lookY * 0.04 * scale * lid)
+          .addScaledVector(front, 0.068 * scale * eyeSize);
+        const pupil = (ghostStep !== undefined ? 0.8 : 1) * scale;
+        m.copy(rotation).scale(scaleVec.set(pupil, pupil * Math.min(1, lid * 1.4), pupil)).setPosition(eye);
+        this.eyePupils.setMatrixAt(eyes, m);
+        eyes++;
+      }
     };
     for (let cell = 0; cell < CELLS; cell++) {
       const blob = this.blobs[cell];
       if (blob) update(blob, cell);
     }
     for (const blob of this.dying) update(blob, -1);
+    this.eyeWhites.count = eyes;
+    this.eyePupils.count = eyes;
+    this.eyeWhites.instanceMatrix.needsUpdate = true;
+    this.eyePupils.instanceMatrix.needsUpdate = true;
+
+    this.updateParticles(dt);
 
     // Core: slow spin; bursts on a win.
     this.core.rotation.set(t * 0.4, t * 0.6, 0);
@@ -599,20 +953,65 @@ export class CubeView {
     this.core.visible = burst < 0.999;
 
     // Down plate: flashes when the down face changes.
-    this.plateFlash = Math.max(0, this.plateFlash - dtMs / 450);
+    this.plateFlash = Math.max(0, this.plateFlash - realDtMs / 450);
     this.plateMaterial.opacity = 0.16 + 0.3 * this.plateFlash + 0.03 * Math.sin(t * 2);
 
+    // Shake, punch and flash decay in real time, so slow motion does not stretch them.
+    this.shake *= Math.exp(-realDt * 9);
+    this.punch *= Math.exp(-realDt * 11);
+    this.flashLevel *= Math.exp(-realDt * 4.5);
+    const wobble = this.shake * 0.07;
+    this.camera.position.set(
+      wobble * Math.sin(now * 0.061),
+      wobble * Math.sin(now * 0.047 + 1.3),
+      this.cameraDistance * (1 - this.punch),
+    );
+    (this.scene.background as THREE.Color).copy(BACKGROUND).lerp(this.flashColour, this.flashLevel);
+
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateParticles(dt: number): void {
+    if (dt <= 0) return;
+    const axis = downAxis(this.down);
+    const gravity = 7 * downVector(this.down)[axis];
+    const m = new THREE.Matrix4();
+    const drag = Math.exp(-dt * 2.2);
+    let any = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (this.pLife[i] <= 0) continue;
+      any = true;
+      this.pLife[i] -= dt;
+      const j = i * 3;
+      this.pVel[j + axis] += gravity * dt;
+      this.pVel[j] *= drag;
+      this.pVel[j + 1] *= drag;
+      this.pVel[j + 2] *= drag;
+      this.pPos[j] += this.pVel[j] * dt;
+      this.pPos[j + 1] += this.pVel[j + 1] * dt;
+      this.pPos[j + 2] += this.pVel[j + 2] * dt;
+      const size = this.pLife[i] > 0 ? this.pSize[i] * (this.pLife[i] / this.pMax[i]) : 0;
+      m.makeScale(size, size, size).setPosition(this.pPos[j], this.pPos[j + 1], this.pPos[j + 2]);
+      this.particles.setMatrixAt(i, m);
+    }
+    if (any) this.particles.instanceMatrix.needsUpdate = true;
   }
 
   /** Current screen position of the blob in a cell, including any slice rotation in progress. */
   blobScreen(cell: number): { x: number; y: number } | null {
     const blob = this.blobs[cell];
-    return blob ? this.toScreen(blob.mesh.position) : null;
+    if (!blob) return null;
+    const p = blob.pos.clone();
+    if (this.slice && TWIST_CELLS[twistId(this.slice.axis, this.slice.layer, 1)].includes(cell)) {
+      p.applyAxisAngle(AXES[this.slice.axis], this.slice.angle);
+    }
+    return this.toScreen(p);
   }
 
-  /** Number of blobs currently shimmering as an idle hint. */
-  get shimmerCount(): number {
-    return this.shimmer.size;
+  /** Feel-layer counters for automated checks. */
+  feelState(): { particles: number; shake: number; punch: number; eyes: number } {
+    let particles = 0;
+    for (let i = 0; i < MAX_PARTICLES; i++) if (this.pLife[i] > 0) particles++;
+    return { particles, shake: this.shake, punch: this.punch, eyes: this.eyeWhites.count };
   }
 }

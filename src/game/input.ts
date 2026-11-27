@@ -12,6 +12,8 @@ export interface InputHost {
   canTwist(): boolean;
   /** Any touch: used to reset idle timers and dismiss hints. */
   onActivity(): void;
+  /** The dragged slice passed another ratchet step (every 15 degrees). */
+  onTwistTick(): void;
   /** The twist the current drag would make if released now, or null. */
   onTwistPreview(twist: number | null): void;
   onTwistCommit(twist: number): void;
@@ -30,7 +32,7 @@ type Mode =
   | { kind: 'idle' }
   | { kind: 'orbit'; lastX: number; lastY: number }
   | { kind: 'pending'; hit: Hit; startX: number; startY: number }
-  | { kind: 'twist'; basis: DragBasis; startX: number; startY: number; lastAngle: number; lastTime: number; speed: number; preview: number | null };
+  | { kind: 'twist'; basis: DragBasis; startX: number; startY: number; lastAngle: number; lastTime: number; speed: number; preview: number | null; notch: number };
 
 export class Input {
   private mode: Mode = { kind: 'idle' };
@@ -42,7 +44,14 @@ export class Input {
   ) {
     const el = view.canvas;
     el.addEventListener('pointerdown', (e) => this.down(e));
-    el.addEventListener('pointermove', (e) => this.move(e));
+    el.addEventListener('pointermove', (e) => {
+      // Eyes follow the pointer, including a mouse hovering without a button down.
+      if (this.pointerId === null || e.pointerId === this.pointerId) this.view.setPointer(e.clientX, e.clientY);
+      this.move(e);
+    });
+    el.addEventListener('pointerleave', () => {
+      if (this.pointerId === null) this.view.setPointer(null);
+    });
     el.addEventListener('pointerup', (e) => this.up(e));
     el.addEventListener('pointercancel', (e) => this.up(e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -57,6 +66,7 @@ export class Input {
     if (this.pointerId !== null) return; // one thumb only
     this.pointerId = e.pointerId;
     this.view.canvas.setPointerCapture(e.pointerId);
+    this.view.setPointer(e.clientX, e.clientY);
     this.host.onActivity();
     const hit = this.host.canTwist() ? this.view.pick(e.clientX, e.clientY) : null;
     this.mode = hit
@@ -88,6 +98,7 @@ export class Input {
         lastTime: e.timeStamp,
         speed: 0,
         preview: null,
+        notch: 0,
       };
     }
     if (this.mode.kind === 'twist') this.updateTwist(this.mode, e);
@@ -105,6 +116,11 @@ export class Input {
       mode.lastTime = e.timeStamp;
     }
     this.view.setSlice({ axis: basis.axis, layer: basis.layer, angle });
+    const notch = Math.trunc(angle / (Math.PI / 12));
+    if (notch !== mode.notch) {
+      mode.notch = notch;
+      this.host.onTwistTick();
+    }
     const preview = Math.abs(angle) > 0.06 ? twistId(basis.axis, basis.layer, angle > 0 ? 1 : -1) : null;
     if (preview !== mode.preview) {
       mode.preview = preview;
@@ -115,6 +131,7 @@ export class Input {
   private up(e: PointerEvent): void {
     if (e.pointerId !== this.pointerId) return;
     this.pointerId = null;
+    if (e.pointerType !== 'mouse') this.view.setPointer(null); // a lifted finger is no longer anywhere
     const mode = this.mode;
     this.mode = { kind: 'idle' };
     if (mode.kind !== 'twist') return;

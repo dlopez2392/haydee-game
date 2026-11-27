@@ -6,10 +6,12 @@ import pack from './levels/pack.json';
 async function main(): Promise<void> {
   const canvas = document.getElementById('stage') as HTMLCanvasElement;
   const view = new CubeView(canvas);
-  await view.init();
+  const params = new URLSearchParams(location.search);
+  // ?renderer=webgl forces the WebGL 2 backend, to compare it against WebGPU on a device.
+  await view.init(params.get('renderer') === 'webgl');
+  if (params.has('reduce-motion')) view.reduceMotion = params.get('reduce-motion') !== '0';
 
   const game = new Game(view, pack as Level[]);
-  const params = new URLSearchParams(location.search);
   let start = 0;
   try {
     start = Number(localStorage.getItem('meltcube.greybox.level') ?? 0) || 0;

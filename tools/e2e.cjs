@@ -38,19 +38,33 @@ const check = (ok, message) => {
   page.on('pageerror', (e) => errors.push(e.message));
 
   const state = () => page.evaluate(() => window.__meltcube.state());
-  const settle = async () => {
-    await page.waitForFunction(() => !window.__meltcube.state().busy, null, { timeout: 10000 });
+  /** Wait for the move to finish resolving. Returns the peak feel values seen on the way. */
+  const settle = async (burst) => {
+    const peak = { particles: 0, shake: 0, punch: 0 };
+    const deadline = Date.now() + 15000;
+    let frame = 0;
+    for (;;) {
+      const st = await state();
+      peak.particles = Math.max(peak.particles, st.feel.particles);
+      peak.shake = Math.max(peak.shake, st.feel.shake);
+      peak.punch = Math.max(peak.punch, st.feel.punch);
+      if (burst && st.feel.particles > 0 && frame < 3) await shot(`${burst}-${++frame}`);
+      if (!st.busy) break;
+      if (Date.now() > deadline) throw new Error('move did not finish resolving');
+      await page.waitForTimeout(12);
+    }
     await page.waitForTimeout(60);
+    return peak;
   };
-  const open = async (level) => {
-    await page.goto(`http://localhost:${PORT}/?level=${level}`);
+  const open = async (level, extra = '') => {
+    await page.goto(`http://localhost:${PORT}/?level=${level}${extra}`);
     await page.waitForFunction(() => window.__meltcube, null, { timeout: 30000 });
     await page.waitForTimeout(400);
   };
   const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
 
   /** Perform one move with a real drag. Returns false if no gesture could be found. */
-  const play = async (move, { screenshotAt } = {}) => {
+  const play = async (move, { screenshotAt, burst } = {}) => {
     const twist = Math.floor(move / 6);
     const down = move % 6;
     await page.evaluate((d) => window.__meltcube.orient(d), down);
@@ -88,12 +102,12 @@ const check = (ok, message) => {
       }
     }
     await page.mouse.up();
-    await settle();
+    const peak = await settle(burst);
     const after = await state();
     check(after.board === expected.board, `twist ${twist} down ${down}: board matches the rules`);
     check(after.viewBoard === after.board, `twist ${twist}: view matches the rules`);
     check(after.twists === before.twists + 1, `twist ${twist}: counted as one twist`);
-    return true;
+    return { peak, popped: expected.popped, steps: expected.steps };
   };
 
   // ---- 1. Play level 5 to a three-star win along the stored solution.
@@ -102,10 +116,22 @@ const check = (ok, message) => {
   console.log(`renderer backend: ${s.backend}`);
   const initial = s.board;
   await shot('01-start');
+  const blobsAtStart = s.board.replace(/[.C]/g, '').length;
+  check(s.feel.eyes === blobsAtStart * 2, `every blob has two eyes (${s.feel.eyes} eyes, ${blobsAtStart} blobs)`);
   for (let i = 0; i < s.solution.length; i++) {
-    const ok = await play(s.solution[i], { screenshotAt: i === 0 ? '02-ghost-preview' : null });
+    const ok = await play(s.solution[i], {
+      screenshotAt: i === 0 ? '02-ghost-preview' : null,
+      burst: i === 0 ? '03-burst' : null,
+    });
     check(ok, `level 5 move ${i + 1}: gesture found`);
-    if (i === 0) await shot('03-after-first-twist');
+    if (ok && ok.popped > 0) {
+      check(ok.peak.particles > 0, `move ${i + 1}: the fuse throws particles (peak ${ok.peak.particles})`);
+      check(ok.peak.shake > 0 && ok.peak.punch > 0, `move ${i + 1}: the fuse shakes and punches the camera`);
+    }
+    if (i === 0) {
+      await shot('03-after-first-twist');
+      check((await state()).audio === 'running', 'audio unlocked by the first touch');
+    }
   }
   await page.waitForTimeout(900);
   s = await state();
@@ -188,6 +214,14 @@ const check = (ok, message) => {
   check(s.down !== downBefore, `orbiting changes the down face (${downBefore} -> ${s.down})`);
   check(s.twists === 0, 'orbiting is not a move');
   await shot('09-orbited');
+
+  // ---- 5b. Reduce motion: no shake, no camera punch.
+  await open(5, '&reduce-motion=1');
+  s = await state();
+  check(s.reduceMotion === true, 'reduce-motion flag is on');
+  const calm = await play(s.solution[0]);
+  check(calm && calm.peak.shake === 0 && calm.peak.punch === 0, 'reduce motion: no shake or camera punch');
+  check(calm && calm.peak.particles > 0, 'reduce motion: the fuse itself still plays');
 
   // ---- 6. Idle hint: after 8 seconds without input a fusing slice shimmers; a touch dismisses it.
   await open(6);
