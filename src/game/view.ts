@@ -5,6 +5,8 @@
  */
 
 import * as THREE from 'three/webgpu';
+import { materialEmissive, normalView, pass, positionViewDirection, screenUV, smoothstep, uniform } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import {
   type Axis,
   CELLS,
@@ -22,11 +24,12 @@ import {
   twistLayer,
 } from '../core/lattice';
 import { type Board, type TraceEvent } from '../core/rules';
+import { type Models, type WorldName, loadModels, loadWorld } from './assets';
 import { Tweens, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic } from './anim';
 
-/** Index 0 is unused (empty). Hot magenta, electric cyan, acid lime, sun yellow, ultraviolet, tangerine. */
-export const PALETTE = [0x000000, 0xff2d9a, 0x19e3ff, 0xb6ff1a, 0xffd60a, 0x7a3cff, 0xff7a1a];
-const STRANDED_GREY = 0x4a4f5c;
+import { PALETTE, STONE, STRANDED_GREY } from './palette';
+
+export type Quality = 'high' | 'low';
 
 const BLOB_RADIUS = 0.44;
 const PITCH = THREE.MathUtils.degToRad(25);
@@ -61,7 +64,7 @@ interface BlobView {
   colour: number;
   cell: number;
   mesh: THREE.Mesh;
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshPhysicalNodeMaterial;
   /** Rest position in cube-local space (tweened while falling or fusing). */
   pos: THREE.Vector3;
   scale: number;
@@ -110,14 +113,27 @@ export class CubeView {
 
   private renderer!: THREE.WebGPURenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+  private camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
   private cameraDistance = 20;
   private cube = new THREE.Group();
   private blobs: (BlobView | null)[] = new Array(CELLS).fill(null);
   private dying: BlobView[] = [];
   private sphere = new THREE.SphereGeometry(BLOB_RADIUS, 32, 20);
+  private models: Models | null = null;
   private core!: THREE.Mesh;
-  private coreMaterial!: THREE.MeshStandardMaterial;
+  private coreMaterial!: THREE.MeshPhysicalMaterial;
+  private shards: { mesh: THREE.Mesh; origin: THREE.Vector3; spin: THREE.Vector3 }[] = [];
+  private shardMaterial!: THREE.MeshStandardMaterial;
+
+  // Rendering quality: 'high' adds bloom, vignette and light transmission through the blobs.
+  private quality: Quality = 'high';
+  private pipeline: THREE.RenderPipeline | null = null;
+  private bloomStrength = uniform(0.45);
+
+  // Backdrop world: skybox plus image-based lighting, turning with horizontal orbits.
+  private worldName: WorldName | null = null;
+  private worldFade = 0;
+  private worldYaw = 0;
   private plate!: THREE.Mesh;
   private plateMaterial!: THREE.MeshBasicMaterial;
   private plateFlash = 0;
@@ -154,6 +170,7 @@ export class CubeView {
   private dead = new Set<number>();
   private shimmer = new Set<number>();
   private coreBurst = 0;
+  private corePulse = 0;
   /** HUD insets in CSS pixels, used to centre the cube in the free area. */
   private insetTop = 0;
   private insetBottom = 0;
@@ -170,11 +187,17 @@ export class CubeView {
     const backend = this.renderer.backend as unknown as { isWebGPUBackend?: boolean };
     this.backend = backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.0;
     this.scene.background = BACKGROUND.clone();
+    this.scene.backgroundBlurriness = 0.03; // soften the magnified panorama behind the cube
 
-    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1c2a, 1.4));
-    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    this.models = await loadModels().catch((err) => {
+      console.warn('Art assets unavailable; drawing plain spheres instead.', err);
+      return null;
+    });
+
+    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1c2a, 0.7));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(3, 6, 8);
     this.scene.add(key);
 
@@ -183,16 +206,35 @@ export class CubeView {
       .multiply(new THREE.Quaternion().setFromAxisAngle(AXES[1], YAW));
     this.scene.add(this.cube);
 
-    this.coreMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xfff2c4,
-      emissiveIntensity: 0.9,
-      roughness: 0.3,
+    // The Core: a faceted emissive crystal. Its pre-fractured shards wait, hidden, for the finale.
+    this.coreMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xfff6dc,
+      emissive: 0xffe2a0,
+      emissiveIntensity: 1.1,
+      roughness: 0.12,
+      clearcoat: 1,
+      iridescence: 1,
+      iridescenceIOR: 1.6,
+      flatShading: true,
+    });
+    this.core = new THREE.Mesh(this.models?.core ?? new THREE.IcosahedronGeometry(0.42, 0), this.coreMaterial);
+    this.cube.add(this.core);
+    this.shardMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff6dc,
+      emissive: 0xffe2a0,
+      emissiveIntensity: 2.5,
+      roughness: 0.2,
       flatShading: true,
       transparent: true,
     });
-    this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), this.coreMaterial);
-    this.cube.add(this.core);
+    for (const shard of this.models?.shards ?? []) {
+      const mesh = new THREE.Mesh(shard.geometry, this.shardMaterial);
+      mesh.position.copy(shard.origin);
+      mesh.visible = false;
+      this.cube.add(mesh);
+      const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(9);
+      this.shards.push({ mesh, origin: shard.origin.clone(), spin });
+    }
 
     // The plate that marks "down". It sits just outside the down face and turns with the cube.
     this.plateMaterial = new THREE.MeshBasicMaterial({
@@ -246,7 +288,78 @@ export class CubeView {
     }
     this.cube.add(this.particles);
 
+    this.buildPipeline();
     this.resize();
+  }
+
+  /** Post-processing: bloom on the bright band, then a gentle vignette. Tone mapping follows. */
+  private buildPipeline(): void {
+    const scenePass = pass(this.scene, this.camera);
+    const colour = scenePass.getTextureNode('output');
+    const glow = bloom(colour, 0.45, 0.55, 0.9);
+    glow.strength = this.bloomStrength;
+    const vignette = smoothstep(0.95, 0.35, screenUV.sub(0.5).length()).mul(0.38).add(0.62);
+    this.pipeline = new THREE.RenderPipeline(this.renderer, colour.add(glow).mul(vignette));
+  }
+
+  setQuality(quality: Quality): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    for (const blob of this.blobs) {
+      if (blob && blob.colour !== STONE) {
+        blob.material.transmission = quality === 'high' ? 0.12 : 0;
+        blob.material.needsUpdate = true;
+      }
+    }
+  }
+
+  getQuality(): Quality {
+    return this.quality;
+  }
+
+  /** Switch the backdrop world. The textures are fetched on first use and faded in. */
+  setWorld(name: WorldName): void {
+    if (name === this.worldName) return;
+    this.worldName = name;
+    void loadWorld(name)
+      .then((world) => {
+        if (this.worldName !== name) return; // the level changed while loading
+        this.scene.background = world.background;
+        this.scene.environment = world.environment;
+        this.worldFade = 0;
+        void this.tweens.run(700, (t) => (this.worldFade = t), easeOutCubic);
+      })
+      .catch((err) => console.warn(`World "${name}" failed to load; keeping the plain backdrop.`, err));
+  }
+
+  private blobMaterial(colour: number, geometry: THREE.BufferGeometry): THREE.MeshPhysicalNodeMaterial {
+    if (colour === STONE) {
+      return new THREE.MeshPhysicalNodeMaterial({
+        color: PALETTE[STONE],
+        roughness: 0.85,
+        flatShading: true,
+        vertexColors: geometry.hasAttribute('color'),
+      });
+    }
+    const material = new THREE.MeshPhysicalNodeMaterial({
+      color: PALETTE[colour],
+      emissive: PALETTE[colour],
+      roughness: 0.2,
+      clearcoat: 1,
+      clearcoatRoughness: 0.1,
+      iridescence: 0.4,
+      iridescenceIOR: 1.3,
+      transmission: this.quality === 'high' ? 0.12 : 0,
+      thickness: 0.7,
+      ior: 1.4,
+      attenuationColor: PALETTE[colour],
+      attenuationDistance: 0.8,
+      vertexColors: geometry.hasAttribute('color'), // ambient occlusion baked in Blender
+    });
+    // Inner glow: the emissive term is strongest where the surface faces the viewer.
+    const facing = normalView.dot(positionViewDirection).clamp();
+    material.emissiveNode = materialEmissive.mul(facing.pow(1.6).mul(1.5).add(0.12));
+    return material;
   }
 
   setInsets(top: number, bottom: number): void {
@@ -288,8 +401,10 @@ export class CubeView {
     for (let cell = 0; cell < CELLS; cell++) {
       const colour = board[cell];
       if (cell === CORE || colour === 0) continue;
-      const material = new THREE.MeshStandardMaterial({ color: PALETTE[colour], roughness: 0.28, metalness: 0.05 });
-      const mesh = new THREE.Mesh(this.sphere, material);
+      const geometry =
+        (colour === STONE ? this.models?.stone : this.models?.blobs[colour]?.geometry) ?? this.sphere;
+      const material = this.blobMaterial(colour, geometry);
+      const mesh = new THREE.Mesh(geometry, material);
       mesh.matrixAutoUpdate = false;
       const blob: BlobView = {
         colour,
@@ -319,6 +434,55 @@ export class CubeView {
     this.dead.clear();
     this.coreBurst = 0;
     this.core.visible = true;
+    for (const shard of this.shards) shard.mesh.visible = false;
+  }
+
+  /** Build a board with a staggered pop-in: used when a level or a new shell starts. */
+  async formBoard(board: Board): Promise<void> {
+    this.setBoard(board);
+    if (this.reduceMotion) return;
+    const forming = this.blobs.filter((b): b is BlobView => b !== null);
+    for (const blob of forming) blob.scale = 0.0001;
+    const total = 430;
+    await this.tweens.run(
+      total,
+      (t) => {
+        for (const blob of forming) {
+          const delay = blob.phase * 170;
+          const local = Math.max(0, Math.min(1, (t * total - delay) / 240));
+          blob.scale = Math.max(0.0001, easeOutBack(local));
+        }
+      },
+      (t) => t,
+    );
+    for (const blob of forming) {
+      blob.scale = 1;
+      blob.stretchVel -= 2.5;
+    }
+  }
+
+  /** Whatever is left (stones, once the colours are gone) crumbles away. */
+  async crumble(): Promise<void> {
+    const rest = this.blobs.filter((b): b is BlobView => b !== null);
+    if (rest.length === 0) return;
+    this.blobs.fill(null);
+    this.dying.push(...rest);
+    for (const blob of rest) this.emit(blob.pos, PALETTE[blob.colour], 10, 2.4);
+    this.addShake(0.4);
+    await this.tweens.run(180, (t) => {
+      for (const blob of rest) blob.scale = Math.max(0.0001, 1 - t);
+    });
+    for (const blob of rest) this.disposeBlob(blob);
+    this.dying = this.dying.filter((b) => !rest.includes(b));
+  }
+
+  /** A shell is cleared but the Core is not yet bare: it flares and sheds a layer. */
+  async shedShell(): Promise<void> {
+    this.addShake(0.7);
+    this.addFlash(0xfff2c4, 0.45);
+    this.emit(new THREE.Vector3(0, 0, 0), 0xfff2c4, 50, 5);
+    await this.tweens.run(420, (t) => (this.corePulse = Math.sin(t * Math.PI)), easeOutCubic);
+    this.corePulse = 0;
   }
 
   /** The board as the view currently holds it, for consistency checks against the rules. */
@@ -456,6 +620,7 @@ export class CubeView {
     if (len < 1e-6) return;
     const axis = new THREE.Vector3(dy / len, dx / len, 0);
     this.cube.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, len * 0.0085));
+    this.worldYaw += dx * 0.0085; // the world turns with horizontal orbits, keeping its horizon level
     this.updateDown();
   }
 
@@ -761,12 +926,12 @@ export class CubeView {
         : { axis: twistAxis(twist), layer: twistLayer(twist), dir: twistDir(twist), start: this.time };
   }
 
-  /** The Core cracks open and floods the scene with light. */
+  /** The Core cracks open: its shards fly apart and light floods the backdrop. */
   async celebrate(): Promise<void> {
     this.addShake(1.2);
     this.addFlash(0xfff2c4, 0.9);
     this.emit(new THREE.Vector3(0, 0, 0), 0xfff2c4, 90, 6.5);
-    await this.tweens.run(800, (t) => (this.coreBurst = t), easeOutCubic);
+    await this.tweens.run(900, (t) => (this.coreBurst = t), easeOutCubic);
   }
 
   // ------------------------------------------------------------- frame
@@ -844,7 +1009,8 @@ export class CubeView {
 
       // Colour, glow and expression by state.
       let scale = blob.scale;
-      let emissive = 0.1;
+      const rest = blob.colour === STONE ? 0 : 0.2;
+      let emissive = rest;
       let eyeOpen = 1;
       let eyeSize = 1;
       colour.setHex(PALETTE[blob.colour]);
@@ -853,7 +1019,7 @@ export class CubeView {
       const isDead = cell >= 0 && this.dead.has(cell);
       if (ghostStep !== undefined) {
         const pulse = 0.5 + 0.5 * Math.sin(t * 11 - ghostStep * 0.9);
-        emissive = 0.3 + 0.35 * pulse; // bright, but not so bright that the hue washes out
+        emissive = 0.45 + 0.4 * pulse; // bright, but not so bright that the hue washes out
         scale *= 1.05 + 0.07 * pulse;
         eyeSize = 1.25; // wide-eyed: they know what is coming
       } else if (strandedPreview) {
@@ -867,7 +1033,7 @@ export class CubeView {
         emissive = 0;
         eyeOpen = 0.45;
       } else if (cell >= 0 && this.shimmer.has(cell)) {
-        emissive = 0.25 + 0.25 * Math.sin(t * 4.5 + blob.phase * 6.28);
+        emissive = rest + 0.45 * (0.5 + 0.5 * Math.sin(t * 4.5 + blob.phase * 6.28)); // only ever brighter than rest
       }
       emissive = Math.max(emissive, blob.flash * 1.6);
       blob.material.color.copy(colour);
@@ -890,8 +1056,13 @@ export class CubeView {
       blob.mesh.matrix.copy(m);
       blob.mesh.matrixWorldNeedsUpdate = true;
 
-      // Eyes follow the pointer and blink now and then.
-      if (eyes + 2 > maxEyes) return;
+      // Eyes follow the pointer and blink now and then. Stones have no face.
+      if (blob.colour === STONE || eyes + 2 > maxEyes) return;
+      const model = this.models?.blobs[blob.colour];
+      const eyeX = model?.eyeX ?? 0.15;
+      const eyeY = model?.eyeY ?? 0.07;
+      const eyeZ = (model?.eyeZ ?? 0.42) - 0.05; // sit the eyeball slightly into the surface
+      eyeSize *= model?.eyeSize ?? 1;
       let targetX = 0.25 * Math.sin(t * 0.7 + blob.phase * 6.28);
       let targetY = 0.15 * Math.sin(t * 0.5 + blob.phase * 9.1);
       if (this.pointerWorld) {
@@ -915,9 +1086,9 @@ export class CubeView {
         // Eye centre in the blob's camera-facing frame, pushed through the same deformation.
         eye
           .set(0, 0, 0)
-          .addScaledVector(right, side * 0.15 * scale)
-          .addScaledVector(up, 0.07 * scale)
-          .addScaledVector(front, 0.37 * scale)
+          .addScaledVector(right, side * eyeX * scale)
+          .addScaledVector(up, eyeY * scale)
+          .addScaledVector(front, eyeZ * scale)
           .applyMatrix4(deform)
           .add(pos);
         m.copy(rotation).scale(scaleVec.set(eyeSize * scale, eyeSize * scale * lid, eyeSize * scale)).setPosition(eye);
@@ -945,12 +1116,23 @@ export class CubeView {
     this.updateParticles(dt);
 
     // Core: slow spin; bursts on a win.
-    this.core.rotation.set(t * 0.4, t * 0.6, 0);
+    // Core: slow spin and pulse. On a win it swaps to its shards, which fly apart and fade.
     const burst = this.coreBurst;
-    this.core.scale.setScalar(1 + 0.06 * Math.sin(t * 2.4) + burst * 1.8);
-    this.coreMaterial.emissiveIntensity = 0.9 + burst * 3;
-    this.coreMaterial.opacity = 1 - burst * burst;
-    this.core.visible = burst < 0.999;
+    this.core.rotation.set(0.2, t * 0.5, 0);
+    this.core.scale.setScalar(1 + 0.05 * Math.sin(t * 2.4) + Math.min(burst * 8, 1) * 0.25 + this.corePulse * 0.6);
+    this.coreMaterial.emissiveIntensity = 1.1 + 0.25 * Math.sin(t * 2.4) + burst * 4 + this.corePulse * 3;
+    const cracked = burst > 0.12 && this.shards.length > 0;
+    this.core.visible = !cracked && burst < 0.999;
+    if (burst > 0) {
+      const fly = Math.max(0, (burst - 0.12) / 0.88);
+      this.shardMaterial.opacity = 1 - fly * fly;
+      this.shardMaterial.emissiveIntensity = 2.5 + 3 * (1 - fly);
+      for (const shard of this.shards) {
+        shard.mesh.visible = cracked && fly < 0.999;
+        shard.mesh.position.copy(shard.origin).multiplyScalar(1 + fly * 16);
+        shard.mesh.rotation.set(shard.spin.x * fly, shard.spin.y * fly, shard.spin.z * fly);
+      }
+    }
 
     // Down plate: flashes when the down face changes.
     this.plateFlash = Math.max(0, this.plateFlash - realDtMs / 450);
@@ -966,9 +1148,19 @@ export class CubeView {
       wobble * Math.sin(now * 0.047 + 1.3),
       this.cameraDistance * (1 - this.punch),
     );
-    (this.scene.background as THREE.Color).copy(BACKGROUND).lerp(this.flashColour, this.flashLevel);
+    // Backdrop: flashes brighten it ("the Core floods the backdrop with light"); it drifts slowly.
+    const background = this.scene.background;
+    if (background instanceof THREE.Color) background.copy(BACKGROUND).lerp(this.flashColour, this.flashLevel);
+    const lit = burst > 0 ? 1.4 * burst : 0; // stays lit after the Core cracks
+    this.scene.backgroundIntensity = this.worldFade * (0.85 + 5 * this.flashLevel + lit);
+    this.scene.environmentIntensity = this.worldFade * (1.6 + 2 * this.flashLevel + lit);
+    if (!this.reduceMotion) this.worldYaw += realDt * 0.012;
+    this.scene.backgroundRotation.y = this.worldYaw;
+    this.scene.environmentRotation.y = this.worldYaw;
+    this.bloomStrength.value = 0.45 + 0.9 * this.flashLevel + 0.5 * lit;
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.quality === 'high' && this.pipeline) this.pipeline.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   private updateParticles(dt: number): void {
@@ -1006,6 +1198,26 @@ export class CubeView {
       p.applyAxisAngle(AXES[this.slice.axis], this.slice.angle);
     }
     return this.toScreen(p);
+  }
+
+  /** Which art is in use, for automated checks. */
+  artState(): { models: boolean; shards: number; world: string | null; worldLoaded: boolean; quality: Quality } {
+    return {
+      models: this.models !== null,
+      shards: this.shards.length,
+      world: this.worldName,
+      worldLoaded: this.scene.environment !== null,
+      quality: this.quality,
+    };
+  }
+
+  /** Per-blob render state, for debugging. */
+  blobState(): { cell: number; colour: number; hex: string; emissive: number; stretch: number; scale: number }[] {
+    return this.blobs.flatMap((b) =>
+      b
+        ? [{ cell: b.cell, colour: b.colour, hex: b.material.color.getHexString(), emissive: b.material.emissiveIntensity, stretch: b.stretch, scale: b.scale }]
+        : [],
+    );
   }
 
   /** Feel-layer counters for automated checks. */

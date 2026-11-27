@@ -41,7 +41,7 @@ const check = (ok, message) => {
   /** Wait for the move to finish resolving. Returns the peak feel values seen on the way. */
   const settle = async (burst) => {
     const peak = { particles: 0, shake: 0, punch: 0 };
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 60000;
     let frame = 0;
     for (;;) {
       const st = await state();
@@ -56,8 +56,10 @@ const check = (ok, message) => {
     await page.waitForTimeout(60);
     return peak;
   };
+  // Functional checks run at low quality: the headless browser renders on the CPU, and bloom plus
+  // physically based shading there is far slower than on any real GPU.
   const open = async (level, extra = '') => {
-    await page.goto(`http://localhost:${PORT}/?level=${level}${extra}`);
+    await page.goto(`http://localhost:${PORT}/?level=${level}&quality=low${extra}`);
     await page.waitForFunction(() => window.__meltcube, null, { timeout: 30000 });
     await page.waitForTimeout(400);
   };
@@ -115,7 +117,11 @@ const check = (ok, message) => {
   let s = await state();
   console.log(`renderer backend: ${s.backend}`);
   const initial = s.board;
+  await page.waitForFunction(() => window.__meltcube.state().art.worldLoaded, null, { timeout: 30000 }).catch(() => {});
+  s = await state();
   await shot('01-start');
+  check(s.art.models && s.art.shards > 0, `Blender models loaded (${s.art.shards} Core shards)`);
+  check(s.art.worldLoaded, `backdrop world "${s.art.world}" loaded`);
   const blobsAtStart = s.board.replace(/[.C]/g, '').length;
   check(s.feel.eyes === blobsAtStart * 2, `every blob has two eyes (${s.feel.eyes} eyes, ${blobsAtStart} blobs)`);
   for (let i = 0; i < s.solution.length; i++) {
@@ -226,7 +232,9 @@ const check = (ok, message) => {
   // ---- 6. Idle hint: after 8 seconds without input a fusing slice shimmers; a touch dismisses it.
   await open(6);
   check((await state()).shimmering === 0, 'no shimmer at level start');
-  await page.waitForTimeout(8600);
+  await page.waitForTimeout(7000);
+  check((await state()).shimmering === 0, 'still no shimmer after 7 s');
+  await page.waitForFunction(() => window.__meltcube.state().shimmering > 0, null, { timeout: 8000 }).catch(() => {});
   s = await state();
   check(s.shimmering > 0, `a slice shimmers after 8 s idle (${s.shimmering} blobs)`);
   await shot('11-idle-shimmer');

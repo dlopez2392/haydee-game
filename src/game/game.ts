@@ -3,6 +3,7 @@
 import { type Level } from '../core/generator';
 import { TWIST_CELLS, twistAxis, twistDir, twistLayer } from '../core/lattice';
 import { type MovePreview, boardKey, boardToString, legalTwists, makeMove, moveDown, moveTwist, previewMove } from '../core/rules';
+import { WORLD_NAMES } from './assets';
 import { Haptics, Sfx } from './audio';
 import { Hud, type HudHost } from './hud';
 import { Input, type InputHost } from './input';
@@ -53,6 +54,7 @@ export class Game implements InputHost, HudHost {
     this.levelIndex = ((index % this.levels.length) + this.levels.length) % this.levels.length;
     const level = this.levels[this.levelIndex];
     this.session = new Session(level);
+    this.view.setWorld(WORLD_NAMES[Math.floor(this.levelIndex / 10) % WORLD_NAMES.length]);
     this.hud.setLevel(this.levelIndex + 1, this.levels.length, level.counts, level.par, level.parProven);
     this.hud.hideWin();
     this.syncView();
@@ -290,6 +292,9 @@ export class Game implements InputHost, HudHost {
 
   // ------------------------------------------------------------- frame
 
+  /** Smoothed real frame time in milliseconds. */
+  frameMs = 16;
+
   frame(dtMs: number): void {
     const idle = performance.now() - this.lastActivity;
     if (!this.idleHintShown && !this.busy && !this.input.active && !this.session.cleared && idle > IDLE_HINT_MS) {
@@ -318,6 +323,8 @@ export class Game implements InputHost, HudHost {
         backend: this.view.backend,
         shimmering: this.view.shimmerCount,
         feel: this.view.feelState(),
+        art: this.view.artState(),
+        frameMs: this.frameMs,
         audio: this.sfx.state,
         reduceMotion: this.view.reduceMotion,
       }),

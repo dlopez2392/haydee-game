@@ -10,6 +10,7 @@ async function main(): Promise<void> {
   // ?renderer=webgl forces the WebGL 2 backend, to compare it against WebGPU on a device.
   await view.init(params.get('renderer') === 'webgl');
   if (params.has('reduce-motion')) view.reduceMotion = params.get('reduce-motion') !== '0';
+  if (params.get('quality') === 'low') view.setQuality('low');
 
   const game = new Game(view, pack as Level[]);
   let start = 0;
@@ -25,9 +26,10 @@ async function main(): Promise<void> {
 
   let last = performance.now();
   const loop = (now: number): void => {
-    const dt = Math.min(50, now - last);
+    const real = now - last;
     last = now;
-    game.frame(dt);
+    game.frameMs += (real - game.frameMs) * 0.1; // uncapped, for performance checks
+    game.frame(Math.min(50, real));
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
