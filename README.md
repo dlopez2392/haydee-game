@@ -164,4 +164,33 @@ and slow motion.
 - Worlds are lazy-loaded: the first screen fetches the code, the models and one world.
 - Sound is synthesized with WebAudio, so there are no audio files.
 
-See "Verification status" below for what has and has not been measured.
+- Some static hosts only serve common web file types. `npm run build:wrapped` makes a build
+  that reads the models and lighting probes from base64-wrapped JSON files instead
+  (`<name>.glb.json`, `<name>.hdr.json`, each `{ "base64": "..." }`).
+
+## Verification status
+
+What has been checked, and how:
+
+| Area | Status |
+|---|---|
+| Rules, solver, generator, journey, bots | 56 unit tests (`npm test`) |
+| Every built-in level is solvable | Each stage ships with the solver's solution; par is proven minimal where the search is feasible. Pars marked `*` in the HUD are the solver's best, not proven. |
+| Input, preview, rewind, hints, shells, stones, Daily Cube, saves, menus | 159 end-to-end checks with real pointer drags in a headless phone-sized browser (`npm run e2e`) |
+| First download | 2.0 MB uncompressed for the first screen: code 0.99 MB, models 0.25 MB, one world 0.84 MB. Other worlds load on demand. |
+| Restart | Immediate; the cube re-forms in under half a second |
+| Art | Every asset rebuilt from the scripts in `blender/` with Blender 5.2.5 LTS |
+
+What has **not** been verified:
+
+- **Frame rate on a real phone.** Development ran in a container without a GPU, so every
+  screenshot and test used a software renderer. There, one frame costs about 630 ms at high
+  quality, 310 ms at low, and 120 ms at low with 1x resolution; those ratios show what each
+  quality step saves, but say nothing about absolute speed on a phone GPU. "Auto" quality
+  measures real frame times on the device and steps down by itself.
+- **The WebGPU backend.** Only the WebGL 2 fallback ran in the test browser. Compare the two on
+  a device with `?renderer=webgl`. Note that the materials and post-processing use Three.js
+  node materials, so switching to the classic `WebGLRenderer` would mean rewriting those.
+- **Sound and haptics by ear and hand.** The audio graph runs without errors and unlocks on the
+  first touch; nobody has listened to it yet. Vibration is not available in iOS Safari.
+- **Human difficulty.** Level length and difficulty come from bot models, not from players.

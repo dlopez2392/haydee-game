@@ -47,6 +47,9 @@ export class Game implements InputHost, UiHost {
   unlockAll = false;
   /** Smoothed real frame time in milliseconds. */
   frameMs = 16;
+  /** False when a URL switch fixed the graphics level: then "Auto" does not step down. */
+  autoQuality = true;
+  private tune = { frames: 0, total: 0, step: 0, warmup: 20 };
 
   constructor(view: CubeView) {
     this.view = view;
@@ -68,7 +71,12 @@ export class Game implements InputHost, UiHost {
     this.sfx.enabled = s.sound;
     this.haptics.enabled = s.haptics;
     this.view.reduceMotion = s.reduceMotion ?? this.systemReducedMotion;
-    if (s.quality !== 'auto') this.view.setQuality(s.quality);
+    if (s.quality !== 'auto') {
+      this.view.setQuality(s.quality);
+      this.view.setMaxPixelRatio(2);
+    } else if (this.tune.step === 0) {
+      this.view.setQuality('high');
+    }
     this.ui.setSettings(s, this.systemReducedMotion);
   }
 
@@ -484,7 +492,38 @@ export class Game implements InputHost, UiHost {
 
   // ------------------------------------------------------------- frame
 
-  frame(dtMs: number): void {
+  /**
+   * "Auto" graphics: watch real frame times and step down until the game holds its frame rate.
+   * Steps: high -> low (no bloom or transmission) -> 1.5x resolution -> 1x resolution.
+   */
+  private autoTune(realMs: number): void {
+    if (!this.autoQuality || this.save.settings.quality !== 'auto' || this.tune.step >= 3) return;
+    if (realMs <= 0 || realMs > 1500) return; // resting at half rate, or a tab switch: not a slow frame
+    if (this.tune.warmup > 0) {
+      this.tune.warmup--;
+      return;
+    }
+    this.tune.frames++;
+    this.tune.total += realMs;
+    // Judge over about a second and a half of frames (sooner on a very slow device).
+    if (this.tune.frames < 90 && (this.tune.frames < 12 || this.tune.total < 1500)) return;
+    const average = this.tune.total / this.tune.frames;
+    this.tune.frames = 0;
+    this.tune.total = 0;
+    if (average <= 22) return; // holding roughly 45 fps or better: leave it alone
+    this.tune.step++;
+    this.tune.warmup = 10;
+    if (this.tune.step === 1) this.view.setQuality('low');
+    else this.view.setMaxPixelRatio(this.tune.step === 2 ? 1.5 : 1);
+  }
+
+  /** True when nothing is moving, so the loop may render at half rate to save battery. */
+  get resting(): boolean {
+    return !this.busy && !this.input.active && !this.view.animating && performance.now() - this.lastActivity > 3000;
+  }
+
+  frame(dtMs: number, realMs = dtMs): void {
+    this.autoTune(realMs);
     const session = this.session;
     const idle = performance.now() - this.lastActivity;
     if (session && this.ui.inGame && !this.idleHintShown && !this.busy && !this.input.active && !session.shellCleared && idle > IDLE_HINT_MS) {

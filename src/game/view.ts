@@ -38,6 +38,7 @@ const YAW = THREE.MathUtils.degToRad(-35);
 const DOWN_TARGET = new THREE.Vector3(0, -Math.cos(PITCH), -Math.sin(PITCH));
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const MAX_PARTICLES = 360;
+const SIDES = [-1, 1];
 const BACKGROUND = new THREE.Color(0x0a0c14);
 
 export interface Hit {
@@ -127,6 +128,7 @@ export class CubeView {
 
   // Rendering quality: 'high' adds bloom, vignette and light transmission through the blobs.
   private quality: Quality = 'high';
+  private maxPixelRatio = 2;
   private pipeline: THREE.RenderPipeline | null = null;
   private bloomStrength = uniform(0.45);
 
@@ -308,6 +310,7 @@ export class CubeView {
     for (const blob of this.blobs) {
       if (blob && blob.colour !== STONE) {
         blob.material.transmission = quality === 'high' ? 0.12 : 0;
+        blob.material.iridescence = quality === 'high' ? 0.4 : 0;
         blob.material.needsUpdate = true;
       }
     }
@@ -315,6 +318,25 @@ export class CubeView {
 
   getQuality(): Quality {
     return this.quality;
+  }
+
+  /** Cap the render resolution (device pixels per CSS pixel). Lower is faster. */
+  setMaxPixelRatio(ratio: number): void {
+    if (ratio === this.maxPixelRatio) return;
+    this.maxPixelRatio = ratio;
+    this.resize();
+  }
+
+  get pixelRatio(): number {
+    return this.renderer.getPixelRatio();
+  }
+
+  /** True while something is moving that deserves the full frame rate. */
+  get animating(): boolean {
+    if (this.tweens.busy || this.slice !== null || this.wiggle !== null || this.ghost !== null) return true;
+    if (this.shake > 0.01 || this.punch > 0.001 || this.flashLevel > 0.01 || this.pointerWorld !== null) return true;
+    for (let i = 0; i < MAX_PARTICLES; i++) if (this.pLife[i] > 0) return true;
+    return false;
   }
 
   /** Switch the backdrop world. The textures are fetched on first use and faded in. */
@@ -347,7 +369,7 @@ export class CubeView {
       roughness: 0.2,
       clearcoat: 1,
       clearcoatRoughness: 0.1,
-      iridescence: 0.4,
+      iridescence: this.quality === 'high' ? 0.4 : 0,
       iridescenceIOR: 1.3,
       transmission: this.quality === 'high' ? 0.12 : 0,
       thickness: 0.7,
@@ -371,7 +393,7 @@ export class CubeView {
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // Fit a sphere that contains the cube and its plate into the area left free by the HUD.
@@ -1082,7 +1104,7 @@ export class CubeView {
       blob.lookY += (targetY - blob.lookY) * follow;
       if (t > blob.blinkAt + 0.13) blob.blinkAt = t + 1.8 + Math.random() * 4.5;
       const lid = t > blob.blinkAt ? 0.12 : eyeOpen;
-      for (const side of [-1, 1]) {
+      for (const side of SIDES) {
         // Eye centre in the blob's camera-facing frame, pushed through the same deformation.
         eye
           .set(0, 0, 0)
@@ -1201,13 +1223,14 @@ export class CubeView {
   }
 
   /** Which art is in use, for automated checks. */
-  artState(): { models: boolean; shards: number; world: string | null; worldLoaded: boolean; quality: Quality } {
+  artState(): { models: boolean; shards: number; world: string | null; worldLoaded: boolean; quality: Quality; pixelRatio: number } {
     return {
       models: this.models !== null,
       shards: this.shards.length,
       world: this.worldName,
       worldLoaded: this.scene.environment !== null,
       quality: this.quality,
+      pixelRatio: this.pixelRatio,
     };
   }
 
