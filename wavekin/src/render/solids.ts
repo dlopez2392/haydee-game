@@ -56,7 +56,12 @@ export class Batch {
           if(vM==12){ eye(normalize(vC.rgb*2.-1.),.5+.5*cos(6.283*(vW+vec3(0.,.33,.67))),s); s.ao=mix(ao,1.,.4); }
           else if(vM>0){ vec4 m=MAT[vM]; float cav=mix(smoothstep(.0,.55,hh),1.,.8*m.w); hh=mix(hh,.6,.7*m.w); s.alb*=mix(PIT[vM],1.,cav)*(.88+.28*hh); s.ao*=mix(.55,1.,cav); s.metal=m.w;
             float ro=clamp(m.z*(1.35-.7*hh),.06,1.); s.gloss=2./(ro*ro)-2.+1.; s.spec=max(SPEC,(1.-m.z)*.75)*mix(.35,1.,cav);
-            float edge=clamp((vW-.5)*2.,-1.,1.); s.alb=mix(s.alb,s.alb*1.35+.05,max(edge,0.)*(.35+.65*hh)); s.alb*=1.-.55*max(-edge,0.); s.ao*=1.-.35*max(-edge,0.); s.glow*=mix(.6,1.1,hh); }
+            float edge=clamp((vW-.5)*2.,-1.,1.); s.alb=mix(s.alb,s.alb*1.35+.05,max(edge,0.)*(.35+.65*hh)); s.alb*=1.-.55*max(-edge,0.); s.ao*=1.-.35*max(-edge,0.); s.glow*=mix(.6,1.1,hh);
+            if(vM==9&&uDetail>.5&&far<70.){ // ice and crystal: cracks at two depths that slide as you pass, a lit heart, frosted edges
+              vec3 I=normalize(refract(-V,N,.76)*vR); vec3 w=abs(normalize(vL)); vec2 q1,q2; vec3 e1=vQ+I*.55,e2=vQ+I*1.5; if(w.x>w.z){ q1=e1.zy; q2=e2.zy; } else { q1=e1.xy; q2=e2.xy; }
+              float k1=texture(uSurface,vec3(q1*.21,8.)).b,k2=texture(uSurface,vec3(q2*.13+.37,8.)).b; float crack=smoothstep(.42,.16,k1)*.9+smoothstep(.40,.18,k2)*.55; float fade=smoothstep(70.,30.,far);
+              float rim=pow(1.-sat(dot(N,V)),1.6); vec3 deep=alb*alb*.75; s.alb=mix(s.alb,mix(deep,alb*1.1+.06,sat(rim+.45*N.y*step(0.,N.y)+.10))*(.72+.5*k2),fade); s.glow*=mix(1.,.35,fade);
+              vec3 lit=uAmbT+uSunCol*.18; s.glow+=(alb*1.1+.16)*crack*.42*lit*fade+alb*rim*.35*lit*fade+vec3(.8,.95,1.)*max(edge,0.)*.40*lit*fade; } }
           if(IRID>0.&&vM!=12){ float f=1.-sat(dot(N,V)); vec3 ir=.5+.5*cos(6.283*(f*1.1+vec3(0.,.33,.67))+vP.x*.6); s.alb=mix(s.alb,s.alb*(.4+1.3*ir),IRID); s.glow+=alb*ir*pow(f,1.5)*IRID*.55; }
           if(EMIT>0.&&vM!=12&&vM!=2){ s.alb*=mix(.30,1.15,N.y*.5+.5); vec3 hd=normalize(vec3(-.42,.62,0.)+V*.75); s.glow+=vec3(1.,.96,.82)*(smoothstep(.955,.985,dot(N,hd))*1.5+pow(1.-sat(dot(N,V)),3.)*EMIT*2.2); }
           #ifdef CLEAR

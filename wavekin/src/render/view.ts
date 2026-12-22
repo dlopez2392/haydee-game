@@ -26,7 +26,7 @@ export const MODELS: Record<string, [number, Look]> = {
   stack: [40, ROCK], stack2: [40, ROCK], arch: [5, ROCK], island: [10, { ...ROCK, shadow: false }], spire: [20, { ...ROCK, shadow: false }],
   column: [60, STONE], fallen: [30, STONE], gate: [6, STONE], crystal: [60, GEM], cspire: [50, { ...GEM, shadow: true }], berg: [50, ICE], bigberg: [12, { ...ICE, shadow: false }], slab: [14, ICE],
   log: [14, { ...ROCK, bump: 0.8 }], urchin: [40, { gloss: 60, spec: 0.5, glow: 2.6, shadow: true }], jelly: [36, { anim: 'jelly', gloss: 60, spec: 0.4, thin: 1, glow: 1.5, blend: 'alpha', doubleSide: true }],
-  pearl: [130, { gloss: 260, spec: 1, irid: 0.30, thin: 0.3, emit: 0.22 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
+  pearl: [130, { gloss: 260, spec: 1, irid: 0.30, thin: 0.3, emit: 0.42 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
   star: [6, { gloss: 90, spec: 0.9, glow: 1.2, emit: 0.5, shadow: true }], lily: [5, { gloss: 40, spec: 0.3, thin: 0.8, glow: 1.6, shadow: true, doubleSide: true }], plate: [8, { ...ICE, bump: 0.08, glow: 1.6 }],
   serpent: [1, { gloss: 60, spec: 0.55, thin: 0.35, glow: 1.6, emit: 0.35, anim: 'mane', irid: 0.12, doubleSide: true, shadow: true }],
   barrel: [26, { gloss: 90, spec: 0.5, glow: 1, shadow: true }], chest: [3, { gloss: 160, spec: 0.7, glow: 1, shadow: true }], lid: [3, { gloss: 160, spec: 0.7, glow: 1, shadow: true }],
