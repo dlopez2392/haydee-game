@@ -91,6 +91,14 @@ export class Sound {
   hit(): void { const t = this.now(); this.tone(160, t, 0.4, 0.6, 'square', this.sfx, { to: 38, lp: 700 }); this.hiss(t, 0.3, 0.4, 900, 160); [660, 520, 392].forEach((f, i) => this.tone(f, t + 0.06 + i * 0.09, 0.14, 0.13, 'triangle', this.sfx, { to: f * 0.8 })); }
   rushStart(): void { const { T } = this.chord(), t = this.now(); for (let i = 0; i < 10; i++) this.tone(midi(T.root + 12 + T.scale[i % 5]! + 12 * Math.floor(i / 5)), t + i * 0.035, 0.5, 0.11, 'sawtooth', this.sfx, { lp: 5000, wet: 0.6 }); this.hiss(t, 0.9, 0.3, 400, 9000, 0.6); }
   over(): void { const { T } = this.chord(), t = this.now(); [12, 7, 3, 0].forEach((n, i) => this.tone(midi(T.root + n), t + i * 0.16, 0.7, 0.17, 'triangle', this.sfx, { wet: 0.7 })); }
+  prize(n: number): void { this.star(n + 1); const t = this.now(); this.tone(2093, t + 0.12, 0.9, 0.09, 'sine', this.sfx, { wet: 0.9 }); this.hiss(t, 0.5, 0.10, 3000, 9000); }
+  orb(): void { const { T, ch } = this.chord(), t = this.now(); this.tone(midi(T.root + 24 + ch[0]!), t, 0.5, 0.16, 'triangle', this.sfx, { to: midi(T.root + 24 + ch[2]!), wet: 0.8 }); this.tone(midi(T.root + 36 + ch[1]!), t + 0.05, 0.4, 0.07, 'sine', this.sfx, { wet: 0.8 }); }
+  strike(): void { const t = this.now(); this.hiss(t, 0.5, 0.6, 6000, 300, 0.5); this.tone(120, t, 0.8, 0.6, 'sawtooth', this.sfx, { to: 36, lp: 900, wet: 0.4 }); this.roar(); }
+  goal(): void { const { T, ch } = this.chord(), t = this.now(); [ch[0]!, ch[1]!, ch[2]!, ch[0]! + 12].forEach((n, i) => this.tone(midi(T.root + 12 + n), t + i * 0.09, 0.7, 0.15, 'triangle', this.sfx, { wet: 0.7 })); }
+  won(): void { const { T } = this.chord(), t = this.now(); [[0, 0], [4, 0.13], [7, 0.26], [12, 0.39], [7, 0.58], [12, 0.71], [16, 0.84]].forEach(([n, d]) => { for (const o of [0, 12]) this.tone(midi(T.root + 12 + n! + o), t + d!, o ? 0.5 : 0.8, o ? 0.06 : 0.16, 'triangle', this.sfx, { wet: 0.7 }); }); for (let i = 0; i < 5; i++) this.hiss(t + 0.3 + i * 0.35, 0.8, 0.22, 1200 + i * 500, 6000, 0.6); }
+  thunder(k = 1): void { const t = this.now() + 0.05; this.hiss(t, 1.8, 0.4 * k, 900, 70, 0.4); this.tone(62, t, 1.3, 0.35 * k, 'sine', this.sfx, { to: 30 }); }
+  /** A heartbeat that quickens as something closes in. */
+  thump(k: number): void { const t = this.now(); this.tone(74, t, 0.2, 0.55 * k, 'sine', this.sfx, { to: 40 }); this.tone(68, t + 0.16, 0.2, 0.42 * k, 'sine', this.sfx, { to: 38 }); }
   click(): void { this.tone(700, this.now(), 0.09, 0.14, 'sine', this.sfx, { to: 1100 }); }
   coin(): void { const t = this.now(); this.tone(1320, t, 0.12, 0.1); this.tone(1760, t + 0.06, 0.2, 0.1, 'sine', this.sfx, { wet: 0.3 }); }
   dispose(): void { clearInterval(this.timer); }

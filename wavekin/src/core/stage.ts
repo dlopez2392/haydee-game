@@ -85,7 +85,7 @@ export class Stage extends Course {
         case 'arm': ok = !cave && this.try('arm', p.s, p.x + side * R.range(1.5, 4), 0, 1.1, { sway: R.range(2, 3.6), rate: (side * TAU) / R.range(46, 62), phase: R.next() * TAU }); break;
         case 'arc': { const up = R.chance(0.5) ? 1 : -1; ok = this.try('arc', p.s, 0, fit(p.y + up * R.range(1.8, 4.6), FLOOR + 1.4, cave ? -2 : 6), 0.4, { half: LANE + 2, sway: R.range(0.8, 2.4), rate: TAU / R.range(38, 54), phase: R.next() * TAU }); break; }
         case 'shark': { const q = this.near(p.s - R.range(9, 16)); ok = this.try('shark', p.s, q.x + R.range(-1, 1), fit(q.y + R.range(-1, 1), FLOOR + 1.2, cave ? -2.6 : 0), 1.05); break; } // it goes for where you just were
-        case 'rock': { const q = this.near(p.s - R.range(8, 15)); ok = this.try('rock', p.s, q.x + R.range(-1.4, 1.4), p.y + R.range(-2, 2), 1.45); break; }
+        case 'rock': { const q = this.near(p.s - R.range(8, 15)); ok = this.try('rock', p.s, q.x + R.range(-1.4, 1.4), p.y + R.range(-2, 2), cave ? 1.15 : 1.45, { rate: cave ? 0.2 : 0.82 }); break; }
         case 'bolt': ok = !cave && this.try('bolt', p.s, fit(p.x + side * (p.y < -3.4 ? R.range(0, 1.6) : R.range(3, 6)), -LANE, LANE), 0, 1.5); break;
         case 'fang': { if (!cave) { ok = this.danger('mine', s, 1); break; } const hang = p.y < -5.6 ? true : p.y > -4.2 ? false : R.chance(0.5); ok = this.try('fang', p.s, p.x + R.range(-1.6, 1.6), fit(p.y + (hang ? 1 : -1) * R.range(1.7, 2.6), FLOOR + 0.6, -2.4), 0.45, { half: R.range(1, 1.9), look: hang ? R.next() * 0.49 : 0.51 + R.next() * 0.48 }); break; }
         default: return false;

@@ -55,13 +55,13 @@ export class Ocean {
             float nv=sat(dot(N,V)); float F=.02+.98*pow(1.-nv,5.); F=mix(F,min(F,.62),smoothstep(30.,300.,d)); F*=1.-.72*own;
             vec3 R=reflect(-V,N); R.y=abs(R.y)+.015; R=normalize(R); vec3 rf=skyTex(R,1.5+min(d*.012,2.5)); if(uSSR>.5&&d<150.) rf=ssr(vP,normalize(mix(R,reflect(-V,vec3(0.,1.,0.)),.45)),rf,d);
             col=mix(s.rgb,rf,F);
-            float up=sat((h+.45)*1.1); vec3 L=uSunCol; col+=uShallow*L*(.030+.20*up*up*pow(sat(dot(-V,uSun)*.55+.45),3.))*mix(.4,1.,sh)*(1.-F)*(1.-.6*own);
+            float up=sat((h/uSwell+.45)*1.1); vec3 L=uSunCol; col+=uShallow*L*(.030+.20*up*up*pow(sat(dot(-V,uSun)*.55+.45),3.))*mix(.4,1.,sh)*(1.-F)*(1.-.6*own);
             float tight=mix(520.,120.,sat(d/160.)); float sp=pow(sat(dot(R,uSun)),tight); col+=L*sp*(5.5*sh)*(1.-.7*own);
             float gl=pow(sat(dot(normalize(vec3(R.x*.85,R.y*.55,R.z)),normalize(vec3(uSun.x*.85,uSun.y*.55,uSun.z)))),46.); col+=L*gl*.30*sh*smoothstep(.42,.75,a.r*.5+b.g*.5+.12);
             float shore=smoothstep(1.5,.0,thick)*step(s0.a,900.); shore=max(shore,.55*smoothstep(3.2,.6,thick)*(.5+.5*sin(thick*4.-uTime*3.)));
             // rocks get a foam line; swimmers just under the surface must stay in full colour (the hero, and the trail of pod behind)
             shore*=mix(.05,1.,smoothstep(3.6,6.5,length(sw)));
-            float crest=smoothstep(.27,.55,h+(c.b-.4)*.22)*.55; float fo=sat((shore*1.5+crest+ringFoam)*(.25+lace*1.15)-.10);
+            float crest=smoothstep(.27*uSwell,.55*uSwell,h+(c.b-.4)*.22)*.55; float fo=sat((shore*1.5+crest+ringFoam)*(.25+lace*1.15)-.10);
             col=mix(col,uFoam*(L*.42*mix(.45,1.,sh)+uAmbT*.75),fo*smoothstep(190.,40.,d));
             col=airFog(col,-V,d);
           } else {

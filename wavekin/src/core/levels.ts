@@ -76,7 +76,7 @@ const L: Draft[] = [
   { name: 'The Kraken', line: 'Take its light and give it back', look: 'glow', goal: { kind: 'orbs', need: 9, of: 18 }, pace: 27, heat: 0.2, tight: 0.45, mix: ['mine', 'arm'], swell: 1.5, boss: 'kraken', tune: 2, fresh: { name: 'The Kraken', line: 'Every three sparks strike it once. Three strikes will do' },
     plan: 'rest arm hop:6 arm shot arm *low rest arm shot arm *wide hop:7 shot arm gift arm shot *high arm arm shot hop:7 arm shot' },
   // ---- Frostbloom: everything at once
-  { name: 'Breaking Ice', line: 'Up through it, and down again', look: 'frost', goal: { kind: 'hoops', need: 7, of: 16 }, pace: 28, heat: 0.4, tight: 0.4, mix: ['pillar', 'mine', 'swing'], tune: 3,
+  { name: 'Breaking Ice', line: 'Up through it, and down again', look: 'breaking', goal: { kind: 'hoops', need: 7, of: 16 }, pace: 28, heat: 0.4, tight: 0.4, mix: ['pillar', 'mine', 'swing'], tune: 3,
     plan: 'plate slalom plate spin *high plate wall plate chest spin *spin plate swing plate slalom *low plate wall' },
   { name: 'The Blue Cave', line: 'It creaks when you breathe', look: 'icecave', goal: { kind: 'rescue', need: 5, of: 9 }, pace: 27, heat: 0.2, tight: 0.35, mix: ['fang', 'rock'], tune: 3, fresh: { name: 'Falling ice', line: 'What hangs may not hang for long' },
     plan: 'rest in fang rock fang *low spin rock fang tunnel rock *wide fang arc fang rock spin *spin fang rock fang out' },

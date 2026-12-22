@@ -18,7 +18,7 @@ def render(kit, out):
     nt.links.new(a.outputs[0], b.inputs["Base Color"]); b.inputs["Roughness"].default_value = .45
     names = list(kit) * (4 if os.environ.get("TURN") else 1); per = 4 if os.environ.get("TURN") else 5  # TURN=1 with ONLY=name shows one model from four sides
     for i, name in enumerate(names):
-        v, n, c, ao, s, g, t = kit[name]
+        v, n, c, ao, s, g, t = kit[name][:7]
         k = 2.0 / max(v.max(0) - v.min(0)); m = (v.max(0) + v.min(0)) / 2; q = (v - m) * k
         me = bpy.data.meshes.new(name); me.from_pydata([(p[0], -p[2], p[1]) for p in q], [], [tuple(int(x) for x in f) for f in t])
         ca = me.color_attributes.new("c", "FLOAT_COLOR", "POINT")

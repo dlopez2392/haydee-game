@@ -1,4 +1,5 @@
 import { LEVEL_COST, MATES, MAX_LEVEL, NO_PERKS, PATH, UPGRADES, type Mate, type Perks, type Step, type Upgrade } from './core/meta';
+import { CHAPTERS, chapterOf, LEVELS, PER_CHAPTER } from './core/levels';
 import type { Stats } from './core/run';
 import { SKINS } from './render/kin';
 
@@ -7,11 +8,13 @@ export interface Save { v: 1; best: number; pearls: number; runs: number; skins:
   /** Every pearl ever collected, spent or not, and how many Pearl Path rewards have been claimed. */
   earned: number; path: number;
   up: Partial<Record<Upgrade, number>>; mates: Mate[]; mate: Mate | null;
+  /** Levels finished: which of the three stars are home (one bit each), and the best time in seconds. */
+  voyage: Record<number, { stars: number; time: number }>;
   /** Unlocked by the path: a tool at the start, pockets, the furthest world to start in, and the one chosen. */
   bag: boolean; slots: number; worlds: number; start: number }
 
 const KEY = 'wavekin.save';
-const fresh = (): Save => ({ v: 1, best: 0, pearls: 0, runs: 0, skins: ['coral'], skin: 'coral', goals: [], done: 0, daily: { day: '', best: 0 }, seen: [], earned: -1, path: 0, up: {}, mates: [], mate: null, bag: false, slots: 1, worlds: 0, start: 0, settings: { sound: true, music: true, haptics: true, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, touch: 'normal', quality: 'auto' } });
+const fresh = (): Save => ({ v: 1, best: 0, pearls: 0, runs: 0, skins: ['coral'], skin: 'coral', goals: [], done: 0, daily: { day: '', best: 0 }, seen: [], earned: -1, path: 0, up: {}, mates: [], mate: null, voyage: {}, bag: false, slots: 1, worlds: 0, start: 0, settings: { sound: true, music: true, haptics: true, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, touch: 'normal', quality: 'auto' } });
 
 export function load(): Save {
   const f = fresh();
@@ -72,6 +75,29 @@ export function pickMate(s: Save, m: Mate): boolean {
   if (s.mate === m) { s.mate = null; return true; }
   if (!s.mates.includes(m)) { const c = MATES.find((x) => x.id === m)!.cost; if (!c || s.pearls < c) return false; s.pearls -= c; s.mates.push(m); }
   s.mate = m; return true;
+}
+// ---- the Voyage
+const bits = (n: number): number => (n & 1) + ((n >> 1) & 1) + ((n >> 2) & 1);
+export const ENDLESS_AT = 4;
+export const wonLevel = (s: Save, id: number): boolean => !!s.voyage[id];
+export const starsOf = (s: Save, id: number): number => bits(s.voyage[id]?.stars ?? 0);
+export const starTotal = (s: Save): number => LEVELS.reduce((n, l) => n + starsOf(s, l.id), 0);
+export const chapterOpen = (s: Save, c: number): boolean => c <= 0 || (chapterOpen(s, c - 1) && wonLevel(s, c * PER_CHAPTER - 1) && starTotal(s) >= CHAPTERS[c]!.stars);
+export const levelOpen = (s: Save, id: number): boolean => chapterOpen(s, chapterOf(id)) && (id % PER_CHAPTER === 0 || wonLevel(s, id - 1));
+/** Where Play takes you: the first open level not yet finished, or else the one with the most stars still to find. */
+export function nextLevel(s: Save): number {
+  const open = LEVELS.filter((l) => levelOpen(s, l.id)), n = open.find((l) => !wonLevel(s, l.id)); if (n) return n.id;
+  return open.reduce((a, l) => (starsOf(s, l.id) < starsOf(s, a.id) ? l : a), open[0]!).id;
+}
+/** Endless swimming opens after the first chapter; anyone who already had a best keeps it. */
+export const endlessOpen = (s: Save): boolean => s.best > 0 || wonLevel(s, ENDLESS_AT - 1);
+export interface Haul { fresh: number; first: boolean; pay: number; opened: number | null }
+/** Writes down a finished level. Stars add up over tries. */
+export function finishLevel(s: Save, id: number, prizes: readonly number[], time: number): Haul {
+  const was = s.voyage[id], had = was?.stars ?? 0, now = prizes.reduce((n, k) => (k < 0 ? n : n | (1 << k)), had), fresh = bits(now) - bits(had), closed = CHAPTERS.map((_, c) => chapterOpen(s, c));
+  s.voyage[id] = { stars: now, time: was ? Math.min(was.time, time) : time };
+  const pay = (was ? 0 : 40 + 8 * id) + fresh * 25; bank(s, pay); const opened = CHAPTERS.findIndex((_, c) => !closed[c] && chapterOpen(s, c));
+  return { fresh, first: !was, pay, opened: opened < 0 ? null : opened };
 }
 /** Is there anything new worth opening the shops for? */
 export const canUpgrade = (s: Save): boolean => UPGRADES.some((u) => { const c = nextCost(s, u.id); return c !== null && c <= s.pearls; });

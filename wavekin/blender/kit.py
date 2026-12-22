@@ -719,6 +719,10 @@ from things import *  # the detailed models live in their own file
 THINGS(asset)
 
 
+from perils import PERILS
+PERILS(asset, ice_paint, marble, column)
+
+
 # ------------------------------------------------------------------ pack
 def pack():
     blob, meta = bytearray(), {}

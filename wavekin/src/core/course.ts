@@ -58,7 +58,7 @@ export function where(i: Item, t: number, at: number, o: Spot): Spot {
     case 'arc': o.y += i.sway! * Math.sin(i.phase + ds * i.rate!); break;
     case 'mine': if (i.sway) { const a = i.phase + ds * i.rate!; o.x += i.sway * Math.cos(a); o.y += i.sway * Math.sin(a); } break;
     case 'shark': o.s += Math.max(-60, ds) * 1.05; break; // it swims at you as fast as you swim at it
-    case 'rock': o.y += Math.max(-9, Math.min(46, ds)) * 0.82; break;
+    case 'rock': o.y += Math.max(-9, Math.min(46, ds)) * i.rate!; break;
   }
   return o;
 }

@@ -18,10 +18,10 @@ describe('progress', async () => {
   });
   it('gives everyone the same daily seed', () => { expect(daySeed('2026-12-22')).toBe(daySeed('2026-12-22')); expect(daySeed('2026-12-22')).not.toBe(daySeed('2026-12-23')); });
   it('upgrades cost pearls, stop at the top and never go into debt', () => {
-    const s = load(); expect(buyLevel(s, 'reach')).toBe(false); bank(s, 1e5); for (let i = 0; i < 9; i++) buyLevel(s, 'reach'); expect(s.up.reach).toBe(5); expect(nextCost(s, 'reach')).toBeNull(); expect(s.pearls).toBe(1e5 - 5350);
+    const s = load(); expect(buyLevel(s, 'reach')).toBe(false); bank(s, 1e5); for (let i = 0; i < 9; i++) buyLevel(s, 'reach'); expect(s.up.reach).toBe(5); expect(nextCost(s, 'reach')).toBeNull(); expect(s.pearls).toBe(1e5 - 3430);
   });
   it('friends are bought once, then come and go for free', () => {
-    const s = load(); bank(s, 700); expect(pickMate(s, 'turtle')).toBe(false); expect(pickMate(s, 'puffer')).toBe(true); expect(s.pearls).toBe(0); pickMate(s, 'puffer'); expect(s.mate).toBeNull(); expect(pickMate(s, 'puffer')).toBe(true); expect(s.mate).toBe('puffer');
+    const s = load(); bank(s, 400); expect(pickMate(s, 'turtle')).toBe(false); expect(pickMate(s, 'puffer')).toBe(true); expect(s.pearls).toBe(0); pickMate(s, 'puffer'); expect(s.mate).toBeNull(); expect(pickMate(s, 'puffer')).toBe(true); expect(s.mate).toBe('puffer');
   });
   it('the Pearl Path pays out every step once, and spending does not set it back', () => {
     const s = load(); expect(claim(s)).toBeNull(); bank(s, 30000); s.pearls = 0; let n = 0; while (canClaim(s)) { claim(s); n++; } expect(n).toBe(14); expect(claim(s)).toBeNull();

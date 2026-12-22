@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { LAYER, U, material } from './ctx';
 
-export type Anim = 'none' | 'plant' | 'palm' | 'fish' | 'gull' | 'whale' | 'jelly' | 'mane' | 'flap' | 'paddle';
+export type Anim = 'none' | 'plant' | 'palm' | 'fish' | 'gull' | 'whale' | 'jelly' | 'mane' | 'flap' | 'paddle' | 'arm';
 export interface Look { anim?: Anim; bump?: number; gloss?: number; spec?: number; thin?: number; glow?: number; irid?: number; emit?: number; /** Scales the surface detail: larger is finer. */ tile?: number; /** Never dissolves close to the camera. */ solid?: boolean; shadow?: boolean; melt?: boolean; blend?: 'none' | 'alpha' | 'add'; doubleSide?: boolean }
 
 const ANIM: Record<Anim, string> = {
@@ -13,6 +13,7 @@ const ANIM: Record<Anim, string> = {
   whale: `p.y+=sin(p.z*.30-uTime*1.25)*aExt.x*1.7;`,
   flap: `p.y+=sin(uTime*3.4-abs(p.x)*.7+p.z*.4)*aExt.x*1.25;`,
   paddle: `p.y+=sin(uTime*7.5+p.z*3.)*aExt.x*.26; p.x+=cos(uTime*6.+p.z*4.)*aExt.x*.05;`,
+  arm: `float k=aExt.x; float ph=(M*vec4(0.,0.,0.,1.)).z*.3; p.x+=sin(uTime*2.1+p.y*.28+ph)*k*.85; p.z+=cos(uTime*1.7+p.y*.24+ph)*k*.7;`,
   mane: `float k=aExt.x; p.y+=sin(uTime*3.-p.z*.7+p.x*.5)*k*.55; p.x+=cos(uTime*2.3-p.z*.6)*k*.45;`,
   jelly: `float ph=uTime*2.3+aTint.w*30.; float q=sin(ph)*.5+.5; float e=smoothstep(.9,-.15,p.y); p.xz*=1.+(q-.5)*.26*e; p.y*=1.-(q-.5)*.12; p.x+=sin(ph*.8+p.y*2.4)*aExt.x*.30; p.z+=cos(ph*.7+p.y*2.1)*aExt.x*.30;`,
 };

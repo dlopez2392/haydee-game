@@ -9,4 +9,7 @@ export const PICTURE: Record<Mate | Tool | Upgrade, string> = {
   spring: at('tail'), reach: at('fins'), purse: at('purse'), luck: at('chest'), tools: at('tmagnet'), hide: at('tide'),
 };
 export const THING = { medal: at('medal'), flag: at('flag'), pearls: at('pearls'), calendar: at('calendar') };
+const shots = import.meta.glob<string>('./levels/*.webp', { eager: true, import: 'default' });
+/** A photograph of each level (node tools/postcards.cjs). */
+export const levelPicture = (id: number): string => shots[`./levels/${String(id + 1).padStart(2, '0')}.webp`] ?? '';
 export const skinPicture = (id: string): string => at(`k-${id}`);

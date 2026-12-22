@@ -5,10 +5,12 @@ const WAVES = [
   [0.25, 0.97, 0.21, 0.27, 1.25], [-0.62, 0.78, 0.37, 0.15, 1.75],
   [0.83, 0.56, 0.71, 0.075, 2.4], [-0.2, 0.98, 1.27, 0.035, 3.3],
 ] as const;
+/** How rough the sea is; 1 on a normal day. */
+export const sea = { swell: 1 };
 export function waveHeight(x: number, z: number, t: number): number {
   let h = 0;
   for (const [dx, dz, k, a, w] of WAVES) h += a * Math.sin((dx * x + dz * z) * k + t * w);
-  return h;
+  return h * sea.swell;
 }
 const f = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
 
@@ -23,8 +25,9 @@ float seabed(vec2 p){ float s=clamp((abs(p.x)-11.)/30.,0.,1.);
   return -13.4+sin(p.x*.17+p.y*.05)*.8+sin(p.y*.11-p.x*.07)*.9+sin(p.x*.41+p.y*.33)*.25+s*s*(3.-2.*s)*(5.2+2.2*sin(p.y*.043+(p.x>0.?2.:0.))); }`;
 
 export const WAVE = /* glsl */ `
-float waveH(vec2 p,float t){ float h=0.;${WAVES.map(([x, z, k, a, w]) => `h+=${f(a)}*sin(dot(vec2(${f(x)},${f(z)}),p)*${f(k)}+t*${f(w)});`).join('')} return h; }
-vec2 waveG(vec2 p,float t){ vec2 g=vec2(0.);${WAVES.map(([x, z, k, a, w]) => `g+=vec2(${f(x)},${f(z)})*${f(a * k)}*cos(dot(vec2(${f(x)},${f(z)}),p)*${f(k)}+t*${f(w)});`).join('')} return g; }`;
+uniform float uSwell;
+float waveH(vec2 p,float t){ float h=0.;${WAVES.map(([x, z, k, a, w]) => `h+=${f(a)}*sin(dot(vec2(${f(x)},${f(z)}),p)*${f(k)}+t*${f(w)});`).join('')} return h*uSwell; }
+vec2 waveG(vec2 p,float t){ vec2 g=vec2(0.);${WAVES.map(([x, z, k, a, w]) => `g+=vec2(${f(x)},${f(z)})*${f(a * k)}*cos(dot(vec2(${f(x)},${f(z)}),p)*${f(k)}+t*${f(w)});`).join('')} return g*uSwell; }`;
 
 export const COMMON = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2DShadow;
