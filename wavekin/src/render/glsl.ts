@@ -1,3 +1,5 @@
+import { BEND } from './path';
+
 /** GLSL shared by every material: waves, sky, water medium, caustics, shadows and lighting. */
 
 /** Direction x, direction z, wave number, amplitude, speed. Used by the shader and by waveHeight(). */
@@ -32,6 +34,7 @@ vec2 waveG(vec2 p,float t){ vec2 g=vec2(0.);${WAVES.map(([x, z, k, a, w]) => `g+
 export const COMMON = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2DShadow;
 #define PI 3.14159265
+${BEND}
 uniform float uTime; uniform vec3 uCam; uniform vec3 uSun; uniform vec3 uSunCol;
 uniform sampler2D uSkyA; uniform sampler2D uSkyB; uniform float uSkyMix; uniform float uDisc;
 uniform vec3 uAmbT; uniform vec3 uAmbB; uniform float uHazeD;
@@ -45,7 +48,7 @@ vec2 skyUv(vec3 d){ float a=atan(d.x,-d.z); a=a>PI*.5?PI-a:(a<-PI*.5?-PI-a:a);
   float r=a/(PI*.5)/.65*.5, s=sqrt(r*r+.0057843); float q=sign(r+s)*pow(abs(r+s),1./3.)+sign(r-s)*pow(abs(r-s),1./3.);
   return vec2(q*.5+.5, sqrt(asin(clamp(d.y,0.,1.))/(PI*.5))); }
 vec3 skyDec(vec3 c){ return pow(c,vec3(2.2))*2.5; }
-vec3 skyTex(vec3 d,float lod){ vec2 u=skyUv(d); vec3 a=textureLod(uSkyA,u,lod).rgb; if(uSkyMix>.001) a=mix(a,textureLod(uSkyB,u,lod).rgb,uSkyMix); return skyDec(a); }
+vec3 skyTex(vec3 d,float lod){ vec2 u=skyUv(veer(d)); vec3 a=textureLod(uSkyA,u,lod).rgb; if(uSkyMix>.001) a=mix(a,textureLod(uSkyB,u,lod).rgb,uSkyMix); return skyDec(a); }
 vec3 haze(vec3 r){ return skyTex(normalize(vec3(r.x,.045,r.z)),4.5); }
 // ---- the water medium, solved analytically along the view ray against a flat waterline
 float underFrac(vec3 P){ float c=uCam.y,p=P.y; if(c<0.&&p<0.) return 1.; if(c>=0.&&p>=0.) return 0.; return c<0.? c/(c-p) : p/(p-c); }
@@ -56,7 +59,7 @@ vec3 medium(vec3 c,vec3 P){ vec3 V=P-uCam; float d=length(V); vec3 r=V/d; float 
   if(uCam.y<0.) return waterFog(da>0.?airFog(c,r,da):c,r,du,dep);
   c=du>0.?waterFog(c,r,du,dep):c; return da>0.?airFog(c,r,da):c; }
 // ---- light
-float caustic(vec3 P){ vec2 q=(P.xz-uSun.xz/max(uSun.y,.25)*P.y)*.072; float b=clamp(-P.y*.16,0.,1.6);
+float caustic(vec3 P){ P=laid(P); vec2 q=(P.xz-uSun.xz/max(uSun.y,.25)*P.y)*.072; float b=clamp(-P.y*.16,0.,1.6);
   float a=textureLod(uCaus,q+vec2(uTime*.021,uTime*.013),b).r, c=textureLod(uCaus,q*1.31+vec2(-uTime*.017,uTime*.019)+.37,b).r; return min(a,c)*1.9+a*c*1.6; }
 float shadow(vec3 P){ if(uShadowK<.01) return 1.; vec4 q=uShadowM*vec4(P,1.); vec3 u=q.xyz*.5+.5; vec2 e=abs(u.xy-.5)*2.; if(max(e.x,e.y)>.98||u.z>1.) return 1.;
   u.z-=.0022; vec2 o=vec2(.6,.6)/1024.; float s=texture(uShadow,u+vec3(o,0.))+texture(uShadow,u+vec3(-o.x,o.y,0.))+texture(uShadow,u+vec3(o.x,-o.y,0.))+texture(uShadow,u-vec3(o,0.));

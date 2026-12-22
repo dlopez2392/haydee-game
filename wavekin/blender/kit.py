@@ -727,6 +727,10 @@ from grand import GRAND
 GRAND(asset, stone_paint(ROCK_LO, ROCK_HI, MOSS), marble)
 
 
+from land import LAND
+LAND(asset, marble, foliage)
+
+
 # ------------------------------------------------------------------ pack
 def pack():
     blob, meta = bytearray(), {}

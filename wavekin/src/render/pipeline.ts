@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BEND, PATH_U } from './path';
 import { LAYER, U } from './ctx';
 import { COMMON } from './glsl';
 
@@ -52,11 +53,11 @@ export class Pipeline {
     this.gl.initRenderTarget(this.shadow); this.gl.setRenderTarget(this.shadow); this.gl.clear(); this.gl.setRenderTarget(null);
     U.uShadow.value = dt;
     this.sun.layers.set(LAYER.shadow);
-    this.depthMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: `void main(){ mat4 M=modelMatrix;
+    this.depthMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: `${BEND} void main(){ mat4 M=modelMatrix;
       #ifdef USE_INSTANCING
       M=M*instanceMatrix;
       #endif
-      gl_Position=projectionMatrix*viewMatrix*M*vec4(position,1.); }`, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }' });
+      vec4 w=M*vec4(position,1.); w.xyz=wend(w.xyz); gl_Position=projectionMatrix*viewMatrix*w; }`, uniforms: PATH_U, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }' });
     this.mShaft = pass(`${COMMON} in vec2 vU; uniform sampler2D t; uniform mat4 inv; uniform vec3 sun; uniform float uRushK;
       void main(){ ivec2 bi=ivec2(gl_FragCoord.xy)&3; int bx=bi.x^bi.y; float dn=(float(((bx&1)<<3)|((bi.y&1)<<2)|((bx&2))|((bi.y&2)>>1))+.5)/16.; vec3 acc=vec3(0.);
         if(uCam.y<0.){ vec4 w=inv*vec4(vU*2.-1.,1.,1.); vec3 r=normalize(w.xyz/w.w-uCam); float D=min(textureLod(t,vU,0.).a,46.); if(r.y>0.) D=min(D,-uCam.y/max(r.y,1e-3)); float st=D/12.;

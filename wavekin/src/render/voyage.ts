@@ -19,9 +19,9 @@ export class Tunnel {
         vec3 at(float u,float z){ float a=3.14159*u,c=cos(a),s=sin(a); vec3 q=vec3(-sign(c)*pow(abs(c),.62)*12.8,-15.5+14.75*pow(max(s,0.),.42),z); float n=w2(vec2(u*17.,z*.19)),m=w2(vec2(u*41.+3.,z*.47)); float roof=smoothstep(-5.,-1.2,q.y); q.y+=roof*(n*.32+m*.12-.02); q.x+=sign(-c)*-1.*(1.-roof)*(n*1.5+m*.5)*-1.; return q; }
         void main(){ float u=position.x,z=(modelMatrix*vec4(0.,0.,position.z,1.)).z; vec3 q=at(u,z); vec3 t=at(u+.006,z)-at(u-.006,z),b=at(u,z+.2)-at(u,z-.2); vN=normalize(cross(b,t)); vP=q; vA=u; gl_Position=projectionMatrix*viewMatrix*vec4(q,1.); }`,
       fragment: /* glsl */ `in vec3 vP; in vec3 vN; in float vA; uniform vec4 uSpan; uniform vec3 uRock; uniform vec3 uVein; uniform vec3 uVein2; uniform float uIce; uniform sampler2D uWater;
-        void main(){ float s=-vP.z; float edge=(texture(uWater,vP.xy*.06).b-.5)*7.; if(!((s>uSpan.x+edge&&s<uSpan.y+edge)||(s>uSpan.z+edge&&s<uSpan.w+edge))) discard;
-          vec3 N=normalize(vN),V=normalize(uCam-vP); if(dot(N,V)<0.) N=-N; float d=distance(vP,uCam); float h=.5; vec3 q=vP; int id=uIce>.5?9:5; if(d<90.) N=surface(id,q*(uIce>.5?1.:.8),N,1.,h);
-          float strat=.5+.5*sin(vP.y*2.2+texture(uWater,vP.xz*.03).r*9.); float big=texture(uWater,vec2(vA*2.4,vP.z*.021)).b; vec3 alb=uRock*(.28+.62*h)*(.72+.35*strat)*(.55+.9*big); 
+        void main(){ float s=-vP.z; float edge=(texture(uWater,laid(vP).xy*.06).b-.5)*7.; if(!((s>uSpan.x+edge&&s<uSpan.y+edge)||(s>uSpan.z+edge&&s<uSpan.w+edge))) discard;
+          vec3 N=normalize(vN),V=normalize(uCam-vP); if(dot(N,V)<0.) N=-N; float d=distance(vP,uCam); float h=.5; vec3 q=laid(vP); int id=uIce>.5?9:5; if(d<90.) N=surface(id,q*(uIce>.5?1.:.8),N,1.,h);
+          float strat=.5+.5*sin(vP.y*2.2+texture(uWater,laid(vP).xz*.03).r*9.); float big=texture(uWater,vec2(vA*2.4,vP.z*.021)).b; vec3 alb=uRock*(.28+.62*h)*(.72+.35*strat)*(.55+.9*big); 
           float v1=texture(uWater,vec2(vA*3.1+.2,vP.z*.017)).r,v2=texture(uWater,vec2(vA*5.7,vP.z*.043+.4)).b; float vein=smoothstep(.055,.0,abs(v1-.5))*smoothstep(.35,.7,v2)*(.65+.35*sin(uTime*1.6+vP.z*.2));
           Surf f; f.metal=0.; f.alb=alb; f.N=N; f.ao=.35+.65*h; f.gloss=uIce>.5?90.:16.; f.spec=uIce>.5?.5:.12; f.thin=uIce*.4; vec3 vc=mix(uVein,uVein2,smoothstep(.35,.65,texture(uWater,vec2(vA*1.3,vP.z*.009)).b)); f.glow=vc*vein*1.5+uIce*alb*.35*(1.-h);
           put(shade(f,vP),vP); }`,
@@ -126,7 +126,7 @@ export class Weather {
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     const a = new Float32Array(n * 4); for (let i = 0; i < n * 4; i++) a[i] = Math.random(); g.setAttribute('aR', new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = n;
     this.mesh = new THREE.Mesh(g, material({
-      blend: 'alpha', side: THREE.DoubleSide, uniforms: this.u,
+      blend: 'alpha', side: THREE.DoubleSide, uniforms: this.u, straight: true,
       vertex: /* glsl */ `in vec4 aR; uniform vec3 uCam; uniform vec3 uMove; uniform vec3 uWind; uniform float uKind; uniform float uTime; out vec2 vU; out vec3 vP; out vec4 vR;
         void main(){ vec3 box=vec3(26.,17.,34.); vec3 q=aR.xyz*box+uMove*(.75+.5*aR.w); if(uKind>1.5&&uKind<3.5) q+=vec3(sin(uTime*1.4+aR.w*40.),cos(uTime*1.1+aR.x*40.),0.)*.7; vec3 o=uCam+vec3(0.,1.,-13.); vec3 p=o+mod(q-o+box*.5,box)-box*.5; 
           vec3 dir=uKind<1.5?normalize(uWind):vec3(0.,1.,0.); vec3 V=normalize(uCam-p),X=normalize(cross(dir,V)); float w=uKind<1.5?.011:uKind<2.5?.03+.045*aR.w:.025+.05*aR.w*aR.w; float l=uKind<1.5?1.3+aR.w:w*2.; if(uKind>1.5){ dir=cross(V,X); } vec3 r=p+X*position.x*w+dir*(position.y-.5)*l; vU=vec2(position.x,position.y*2.-1.); vP=r; vR=aR; gl_Position=projectionMatrix*viewMatrix*vec4(r,1.); }`,

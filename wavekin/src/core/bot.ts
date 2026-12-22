@@ -50,7 +50,7 @@ export class Bot {
 
   private worth(i: Item): number {
     const want = this.run.level?.goal.kind;
-    switch (i.kind) { case 'pearl': return 1; case 'gate': return 0; case 'star': case 'chest': return this.run.level ? 9 : 12; case 'manta': return 14; case 'barrel': return 4; case 'charge': return this.run.surge < 2 ? 8 : 2; case 'whale': return 0; case 'orb': return 12; case 'kin': return want === 'rescue' ? 12 : 6; case 'ring': return want === 'hoops' ? 12 : 6; case 'whirl': return want === 'escape' ? 7 : 4; default: return 6; }
+    switch (i.kind) { case 'pearl': return 1; case 'gate': return 0; case 'star': case 'chest': return this.run.level ? 9 : 12; case 'manta': return 14; case 'barrel': return 4; case 'charge': return this.run.surge < 2 ? 8 : 2; case 'whale': return 0; case 'orb': return 12; case 'kin': return want === 'rescue' ? 12 : 6; case 'ring': return want === 'hoops' ? 12 : 6; case 'whirl': return want === 'escape' ? 7 : 4; case 'flow': return 2.5; default: return 6; }
   }
   private think(): Move {
     const r = this.run, dt = 1 / 30, o = this.o;

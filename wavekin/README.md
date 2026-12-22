@@ -15,6 +15,8 @@ Twenty levels in five chapters. Each takes under a minute and a quarter, **has a
 - **A goal.** Reach the light, bring babies home, fly through hoops, take sparks from a giant, or stay ahead of what is hunting you.
 - **Three stars** in every level, placed where it takes nerve to fetch them. Stars open the later chapters.
 - **Surge**: near misses, perfect dives, hoops and tricks fill it, up to three. A tap in the water spends one and smashes whatever is ahead. Some stars are set in crystal that only a surge will break.
+- **Slipstreams**: ribbons of fast water. Stay inside to go faster and fill your surge; a perfect ride gives a burst of pearls. Leaving one costs nothing.
+- **Landmarks to swim through**: a leviathan's skull and ribs, a galleon's hold, a colossus standing astride the way, an arch of drowned roots, a fleet of masts.
 - **Forks**: a ridge splits the way in most levels. One side is calm; the other is dangerous and holds more.
 - **A finale** in every level, marked on the bar: rogue waves, falling columns, lava falls, grinding gates.
 - **After three losses** on a level it offers a shell that takes the first hit.
@@ -53,11 +55,12 @@ Keyboard: up to jump or flutter, space or down to dive, left and right to steer,
 | Swimming, course, scoring: no graphics, fully seeded | `src/core` |
 | Renderer: refraction, screen-space reflection, caustics, god rays, shadows, bloom | `src/render` |
 | Synthesised adaptive music and effects | `src/audio.ts` |
-| 71 models, generated in Blender | `blender/kit.py`, `things.py` and `perils.py` write `public/assets/kit.json`, packed by `blender/squeeze.py` |
+| 81 models, generated in Blender | `blender/kit.py`, `things.py`, `perils.py`, `grand.py` and `land.py` write `public/assets/kit.json`, packed by `blender/squeeze.py` |
 | Ten surface materials (wood, metal, scales, ice and more), sculpted in code | `tools/materials.py` writes `public/assets/surface.webp` |
 | Menu pictures, photographed with the game's own shaders | `blender/kit.py -- pictures`, then `tools/studio.cjs` writes `src/icons` |
 | The twenty levels, and the builder that lays them out | `src/core/levels.ts`, `src/core/stage.ts` |
 | Tunnels, nets, lightning, weather, the finish | `src/render/voyage.ts` |
+| The bends in the sea, and slipstreams | `src/render/path.ts`, `src/render/stream.ts` |
 | Rogue waves, lava falls, the surge | `src/render/grand.ts`, `blender/grand.py` |
 | Pictures on the map, taken in the game | `node tools/postcards.cjs <address> src/levels` |
 | Tools, upgrades, companions, the Pearl Path | `src/core/meta.ts` |

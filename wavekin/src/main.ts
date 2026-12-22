@@ -119,6 +119,7 @@ function coach(dt: number): void {
   if (!run || bot) return ui.hint(null); const b = run.body; moved += Math.abs(b.vx) * dt;
   if (!learned('launch')) { ui.hint('Swipe up to jump'); if (b.air && b.y > 1.5) learn('launch'); }
   else if (!learned('pull')) { ui.hint(b.air ? null : 'Drag down to dive'); if (b.y < -4) { learn('pull'); moved = 0; } }
+  else if (!learned('stream') && run.course.items.some((i) => i.kind === 'flow' && !i.done && i.s < b.s + 40)) ui.hint('Stay inside the bright water');
   else if (!learned('slide')) { ui.hint('Slide left and right to steer'); if (moved > 9) learn('slide'); }
   else if (!learned('entry')) { if (run.stats.perfect > 0) learn('entry'); else if (b.air && b.vy < 0 && b.airTime > 0.35) ui.hint('Pull down just as you land'); else if (!b.air) ui.hint(null); }
   else if (!learned('surge') && run.level && run.surge >= 1 && !run.bag.length && !b.air && run.course.items.some((i) => !i.done && HAZARDS.has(i.kind) && i.s > b.s + 7 && i.s < b.s + 34 && Math.abs(i.x - b.x) < i.half + 2.2)) ui.hint('Tap to smash through');
@@ -156,6 +157,8 @@ function react(e: GameEvent): void {
     case 'mate': sound.near(); ui.pop('Pop!', 'hot'); break;
     case 'jump': sound.trick(1); buzz(h, 6); break;
     case 'whirl': sound.whirl(e.n); buzz(h, 6); break;
+    case 'flow': learn('stream'); sound.flow(e.n); if (e.n % 3 === 0) buzz(h, 4); break;
+    case 'ride': if (e.clean) { sound.ride(); buzz(h, [20, 20, 60]); slow = Math.max(slow, 0.05); ui.pop('Perfect ride!', 'huge'); } else { sound.ring(); ui.pop('Good ride', 'aqua'); } break;
     case 'geyser': sound.geyser(); buzz(h, [30, 20, 50]); ui.pop('Skyward!', 'hot'); break;
     case 'bell': sound.bell(e.n); buzz(h, [18, 20, 10]); if (e.n > 1) ui.pop(`Bounce x${e.n}`, 'pink'); break;
     case 'plate': sound.crack(); buzz(h, 28); slow = Math.max(slow, 0.04); break;

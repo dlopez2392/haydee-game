@@ -23,9 +23,9 @@ export class Particles {
       blend: 'alpha', side: THREE.DoubleSide,
       vertex: /* glsl */ `in vec3 aPos; in vec3 aVel; in vec3 aCol; in vec4 aLife; out vec2 vU; out vec3 vC; out vec4 vL; out vec3 vP;
         void main(){ vU=position.xy; vC=aCol; vL=aLife; float t=aLife.x/aLife.y; float k=aLife.w; float sz=aLife.z*(k<.5?1.-t*.5:k<1.5?min(1.,t*8.):k<2.5?1.-t:k<3.5?sin(min(1.,t*1.15)*3.1416):.4+t*1.6);
-          vec4 v=viewMatrix*vec4(aPos,1.); vec3 vv=mat3(viewMatrix)*aVel; vec2 d=vv.xy; float sp=length(d); vec2 ax=sp>.01?d/sp:vec2(0.,1.); float st=(k<.5||(k>1.5&&k<2.5))?1.+min(sp*.10,3.5):1.;
+          vP=wend(aPos); vec4 v=viewMatrix*vec4(vP,1.); vec3 vv=mat3(viewMatrix)*aVel; vec2 d=vv.xy; float sp=length(d); vec2 ax=sp>.01?d/sp:vec2(0.,1.); float st=(k<.5||(k>1.5&&k<2.5))?1.+min(sp*.10,3.5):1.;
           float a=k>2.5&&k<3.5?t*3.:0.; vec2 c=position.xy; if(st>1.) c=ax*c.y*st+vec2(-ax.y,ax.x)*c.x; else c=mat2(cos(a),sin(a),-sin(a),cos(a))*c;
-          v.xy+=c*sz; vP=aPos; gl_Position=projectionMatrix*v; }`,
+          if(k<3.5) sz=min(sz,max(.0,-v.z)*(k>2.5?.085:.06)); v.xy+=c*sz; gl_Position=projectionMatrix*v; }`,
       fragment: /* glsl */ `in vec2 vU; in vec3 vC; in vec4 vL; in vec3 vP; uniform float uSide;
         void main(){ if(uSide*vP.y<0.) discard; float r=length(vU),k=vL.w,t=vL.x/vL.y; float a; vec3 c=vC;
           if(k<.5){ a=smoothstep(1.,.45,r)*.9; c=vC*(uSunCol*.55+uAmbT)+uSunCol*pow(sat(1.-length(vU-vec2(-.25,.3))*1.6),3.)*1.5; a*=1.-t*t; }
@@ -115,7 +115,7 @@ export class Splashes {
     this.mesh = new THREE.InstancedMesh(g, material({
       blend: 'alpha', side: THREE.DoubleSide,
       vertex: /* glsl */ `in vec4 aS; uniform float uTime; out vec3 vP; out vec3 vU; out vec3 vN; void main(){ float t=clamp((uTime-aS.z)/.95,0.,1.); float a=position.x*6.28318,v=position.y; float j=sin(a*7.+aS.x*3.)*.5+sin(a*13.+aS.y)*.3+sin(a*3.)*.3; float hgt=aS.w*(4.*t*(1.05-t))*(1.75+.6*j); float r=aS.w*(.35+2.3*sqrt(t)+v*v*(.9+1.1*t)*(1.+.2*j));
-          vec3 p=vec3(aS.x+cos(a)*r,v*hgt-.15,aS.y+sin(a)*r-t*2.*aS.w); vP=p; vU=vec3(position.xy,t); vN=vec3(cos(a),.5,sin(a)); gl_Position=t>=1.?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(p,1.); }`,
+          vec3 p=vec3(aS.x+cos(a)*r,v*hgt-.15,aS.y+sin(a)*r-t*2.*aS.w); p=wend(p); vP=p; vU=vec3(position.xy,t); vN=vec3(cos(a),.5,sin(a)); gl_Position=t>=1.?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(p,1.); }`,
       fragment: /* glsl */ `in vec3 vP; in vec3 vU; in vec3 vN; uniform sampler2D uWater; uniform float uSide; void main(){ if(uSide*vP.y<0.) discard; float t=vU.z; float n=texture(uWater,vec2(vU.x*2.,vU.y*.45-t*.5)).b, m=texture(uWater,vec2(vU.x*5.,vU.y*.9-t*.9)).b; float w=n*.6+m*.5; float er=smoothstep(t*.85+vU.y*.35,t*.85+vU.y*.35+.30,w+.40); float a=er*(1.-t)*smoothstep(0.,.08,t)*.70*smoothstep(3.,9.,distance(vP,uCam));
           if(a<.01) discard; vec3 V=normalize(uCam-vP); float back=pow(sat(dot(-V,uSun)*.5+.5),3.); vec3 c=mix(uShallow*(uAmbT+uSunCol*.35),vec3(.95)*(uAmbT*.8+uSunCol*.38),sat(w*1.3+vU.y*.3))+uSunCol*back*.35; oCol=vec4(medium(c,vP),a); }`,
     }), cap);

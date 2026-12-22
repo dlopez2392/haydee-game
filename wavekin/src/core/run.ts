@@ -30,6 +30,7 @@ export type GameEvent =
   | { type: 'biome'; index: number }
   | { type: 'prize' | 'orb'; x: number; y: number; s: number; got: number } | { type: 'strike'; n: number }
   | { type: 'surge'; x: number; y: number; s: number } | { type: 'charge'; x: number; y: number; s: number; n: number } | { type: 'full'; n: number } | { type: 'clink'; x: number; y: number; s: number } | { type: 'finale' }
+  | { type: 'flow'; x: number; y: number; s: number; n: number; of: number } | { type: 'ride'; k: number; clean: boolean; x: number; y: number; s: number }
   | { type: 'goal' } | { type: 'won' } | { type: 'lost'; why: Lost }
   | { type: 'over' };
 
@@ -43,10 +44,10 @@ export const HEARTS = 3;
 export const LEAD = 26, FAR = 38;
 /** A surge: how many can be held, how long one lasts, and what daring is worth. */
 export const SURGES = 3, SURGE_TIME = 0.6;
-const DARE = { near: 0.34, perfect: 0.34, trick: 0.09, ring: 0.12 };
+const DARE = { near: 0.34, perfect: 0.34, trick: 0.09, ring: 0.12, ride: 0.6 };
 const EARLY = 0.3, LATE = 0.16; // perfect-dive window around the moment you touch the water
 
-export interface Stats { pearls: number; rings: number; near: number; perfect: number; bestStreak: number; rescued: number; rushes: number; peak: number; maxPod: number; smashed: number; tricks: number; bonds: number; boons: number; barrels: number; chests: number; rides: number; tools: number }
+export interface Stats { pearls: number; rings: number; near: number; perfect: number; bestStreak: number; rescued: number; rushes: number; peak: number; maxPod: number; smashed: number; tricks: number; bonds: number; boons: number; barrels: number; chests: number; rides: number; streams: number; tools: number }
 
 /** One run: the swimmer, the course, scoring and rules. Knows nothing about graphics or input devices. */
 export class Run {
@@ -70,7 +71,7 @@ export class Run {
   chain = 0;
   streak = 0;
   events: GameEvent[] = [];
-  stats: Stats = { pearls: 0, rings: 0, near: 0, perfect: 0, bestStreak: 0, rescued: 0, rushes: 0, peak: 0, maxPod: 1, smashed: 0, tricks: 0, bonds: 0, boons: 0, barrels: 0, chests: 0, rides: 0, tools: 0 };
+  stats: Stats = { pearls: 0, rings: 0, near: 0, perfect: 0, bestStreak: 0, rescued: 0, rushes: 0, peak: 0, maxPod: 1, smashed: 0, tricks: 0, bonds: 0, boons: 0, barrels: 0, chests: 0, rides: 0, streams: 0, tools: 0 };
   boons: Partial<Record<Boon, number>> = {};
   /** Hits the Guardian Shell can still take. */
   shells = 0;
@@ -93,6 +94,8 @@ export class Run {
   orbs = 0;
   /** Surges in hand (the fraction is the next one filling), seconds left of the one running, and what it has broken. */
   surge = 1; surging = 0; private broke = 0;
+  /** Steps kept to in the slipstream so far, and how long since the last one. */
+  inFlow = 0; flowT = 0;
   /** The last act has begun. */
   finale = false;
   /** How far behind the chaser is. */
@@ -254,7 +257,7 @@ export class Run {
     }
     this.safe = Math.max(0, this.safe - dt);
     if (this.perks.mate === 'puffer' && (this.mateIn -= dt) <= 0) this.pop();
-    this.chainT -= dt;
+    this.chainT -= dt; this.flowT = Math.max(0, this.flowT - dt);
     if (this.chainT <= 0) this.chain = 0;
     this.score += (b.s - from) * this.mult * 0.5;
 
@@ -351,6 +354,18 @@ export class Run {
         if (from < i.s && b.s >= i.s) {
           i.done = true;
           if (Math.hypot(dx, dy) < i.r) { this.rode = this.time - this.rodeAt < 0.8 ? this.rode + 1 : 1; this.rodeAt = this.time; b.boost = Math.min(15, b.boost + 2.2); this.score += 15 * this.rode * this.mult; this.fill(0.011); this.events.push({ type: 'whirl', x: i.x, y: i.y, s: i.s, n: this.rode }); }
+        }
+      } else if (i.kind === 'flow') {
+        if (from < i.s && b.s >= i.s) {
+          i.done = true; if (!i.nth) this.inFlow = 0;
+          if (Math.hypot(dx, dy) < i.r) {
+            this.inFlow++; this.flowT = 0.5; b.boost = Math.max(b.boost, Math.min(5, b.boost + 0.6)); this.score += 6 * this.mult; this.fill(0.004); if (this.inFlow % 3 === 0) this.stats.pearls++;
+            this.events.push({ type: 'flow', x: i.x, y: i.y, s: i.s, n: this.inFlow, of: i.of! });
+          }
+          if (i.nth === i.of! - 1 && this.inFlow > (i.of! - 3) * 0.6) { // rode it to the end
+            const k = Math.min(1, this.inFlow / (i.of! - 3)), clean = k > 0.9; if (clean) { this.stats.streams++; this.earn(8); } this.score += (clean ? 600 : 200) * this.mult; this.fill(clean ? 0.14 : 0.05); this.dare(clean ? DARE.ride : DARE.near);
+            this.events.push({ type: 'ride', k, clean, x: b.x, y: b.y, s: b.s });
+          }
         }
       } else if (i.kind === 'geyser') {
         if (Math.abs(ds) < 1.7 && Math.abs(dx) < i.r && b.y > -2.2 && b.y < 2.5) {

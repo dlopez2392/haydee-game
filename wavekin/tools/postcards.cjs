@@ -1,8 +1,8 @@
 // Photographs every level for the map, using the game itself.
 //   node tools/postcards.cjs <url of a dev server> <out folder> [level ...]
 const { chromium } = require('playwright'); const fs = require('fs'), path = require('path');
-const WHEN = { 1: 686, 2: 300, 3: 250, 4: 0, 5: 878, 6: 330, 7: 326, 8: 270, 9: 224, 10: 374, 11: 326, 12: 0, 13: 200, 14: 680, 15: 330, 16: 0, 17: 118, 18: 300, 19: 126, 20: 0 }; // metres in; 0 is the opening shot
-const LEAP = [2, 6, 8, 9, 13]; // taken at the top of the next leap, with the sky behind
+const WHEN = { 1: 385, 2: 580, 3: 205, 4: 0, 5: 520, 6: 330, 7: 326, 8: 270, 9: 390, 10: 374, 11: 735, 12: 0, 13: 200, 14: 680, 15: 370, 16: 0, 17: 118, 18: 300, 19: 126, 20: 0 }; // metres in; 0 is the opening shot
+const LEAP = [1, 2, 6, 8, 9, 11, 13, 15]; // taken at the top of the next leap, with the sky behind
 (async () => {
   const [url, out, ...only] = process.argv.slice(2), ids = only.length ? only.map(Number) : Object.keys(WHEN).map(Number); fs.mkdirSync(out, { recursive: true });
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

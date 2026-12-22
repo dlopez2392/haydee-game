@@ -39,7 +39,7 @@ export class Ocean {
             vec4 s=textureLod(uScene,u,0.); float dq=distance(q,uCam); if(s.a<dq&&s.a>dist&&dq-s.a<t*.6+2.){ vec2 e=min(u,1.-u); hit=vec4(s.rgb,smoothstep(0.,.06,min(e.x,e.y))); break; } t*=1.36; }
           return mix(base,hit.rgb,hit.a); }
         void main(){
-          vec3 V=uCam-vP; float d=length(V); V/=d; vec2 p=vP.xz; vec2 uv=gl_FragCoord.xy/uRes;
+          vec3 V=uCam-vP; float d=length(V); V/=d; vec2 p=laid(vP).xz; vec2 uv=gl_FragCoord.xy/uRes;
           vec2 g=waveG(p,uTime)*smoothstep(420.,60.,d);
           vec4 a=texture(uWater,p*.055+uTime*vec2(.012,.020)), b=texture(uWater,p*.137+uTime*vec2(-.026,.017)), c=texture(uWater,p*.021-uTime*vec2(.004,.009));
           vec2 fine=((a.xy-.5)*.55+(b.xy-.5)*.40*smoothstep(60.,6.,d)+(c.xy-.5)*.55)*mix(.10,1.,exp(-d*.030));
@@ -81,7 +81,7 @@ export class Ocean {
         void main(){ vec3 p=(modelMatrix*vec4(position,1.)).xyz; p.y=seabed(p.xz); vP=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
       uniforms: { uSand: { value: new THREE.Vector3(1, 0.85, 0.6) }, uSand2: { value: new THREE.Vector3(0.5, 0.4, 0.4) } },
       fragment: /* glsl */ `in vec3 vP; uniform vec3 uSand; uniform vec3 uSand2; uniform sampler2D uWater; uniform float uMagma; ${SEABED}
-        void main(){ vec2 p=vP.xz; float e=.35; float h=vP.y; vec2 g=vec2(seabed(p+vec2(e,0.))-h,seabed(p+vec2(0.,e))-h)/e;
+        void main(){ vec2 p=laid(vP).xz; float e=.35; float h=vP.y; vec2 g=vec2(seabed(p+vec2(e,0.))-h,seabed(p+vec2(0.,e))-h)/e;
           vec4 a=texture(uWater,p*.021), b=texture(uWater,p*.09), c=texture(uWater,p*.31);
           float rip=sin(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4); float dst=distance(vP,uCam); float fr=exp(-dst*.035);
           vec3 N=normalize(vec3(-g.x-(b.r-.5)*.5,1.,-g.y-(b.g-.5)*.5-cos(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4)*.26*fr));

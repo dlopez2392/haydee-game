@@ -5,7 +5,9 @@ import { FLOOR, LANE, newBody, OPEN, RADIUS, RIDE } from './physics';
 /** Under rock the swimmer stays below this. */
 export const ROOF = -1.9;
 export interface Cave { from: number; to: number }
-const TAU = Math.PI * 2, CALM: ReadonlySet<string> = new Set(['rest', 'in', 'out', 'gift', 'chest', 'finale', 'whale', 'surf', 'fork', '*fork', '*geode']);
+/** One piece of a landmark: a model, and where it stands. */
+export interface Mark { m: string; s: number; x: number; y: number; turn: number }
+const TAU = Math.PI * 2, CALM: ReadonlySet<string> = new Set(['rest', 'in', 'out', 'gift', 'chest', 'finale', 'whale', 'surf', 'fork', '*fork', '*geode', 'bones', 'galleon', 'colossus', 'roots', 'fleet']);
 const fit = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
 /**
@@ -21,11 +23,16 @@ const fit = (v: number, a: number, b: number): number => Math.max(a, Math.min(b,
  *   fork *fork    the way splits: calm on one side, danger and reward on the other
  *   topple cascade press pour surf swarm:N pack    the great dangers
  *   whale    company
+ *   stream jet    a slipstream to stay inside: winding under water, or thrown over it
+ *   bones:N galleon:N colossus roots:N fleet:N    a landmark to swim through, with a slipstream showing the way (N pieces)
  *   finale    from here on the level throws all it has
  */
 export class Stage extends Course {
   finish = 0;
   readonly caves: Cave[] = [];
+  /** What stands along the way to be looked at; none of it can be touched. */
+  readonly marks: Mark[] = [];
+  private runs = 0;
   /** The three star prizes, in order. */
   prizes: number[] = [];
   /** Where the last act begins. */
@@ -63,6 +70,16 @@ export class Stage extends Course {
   private hop(depth: number, spread = 0.8): Sample {
     this.steer(spread); this.swim(1.5, () => true, (g) => g.y < -depth); this.swim(3, () => false, (g) => g.air); const n = this.path.length - this.mark;
     this.swim(3.5, () => false, (g) => !g.air); let top = this.path[this.mark + n]!; for (let k = this.mark + n; k < this.path.length; k++) if (this.path[k]!.y > top.y) top = this.path[k]!; return top;
+  }
+  /** Turns the way swum since sample `from` into a slipstream. */
+  private flow(from: number): void {
+    const a = this.path[from]!.s + 2, n = Math.floor((this.ghost.s - a) / 3.2), run = ++this.runs;
+    for (let k = 0; k < n; k++) { const p = this.near(a + k * 3.2); this.add('flow', p.s, p.x, p.y, 2.5 + 0.12 * Math.max(0, Math.min(6, p.y)), { run, nth: k, of: n }); }
+  }
+  /** Swims in and out and up and down for so many metres, staying in the lane between the pieces of a landmark. */
+  private thread(metres: number, low = -6.8, high = -1.4): void {
+    const R = this.rng, legs = Math.max(2, Math.round(metres / this.level.pace / 1.1)), t = metres / this.level.pace, y0 = this.ghost.y, x0 = this.ghost.x, side = x0 > 0 ? -1 : 1, wide = R.range(2.6, 4), mid = (low + high) / 2, deep = R.range(0.6, 0.9) * (high - low) * 0.5;
+    this.swim(t, (_, q) => { const u = Math.min(1, q / 0.9), a = (q / t) * legs * Math.PI; this.tx = x0 * (1 - u) + side * wide * Math.sin(a) * u; return y0 * (1 - u) + (mid + deep * Math.sin(a * 0.5 + 0.6)) * u; });
   }
   private near(s: number): Sample { const w = this.side ?? this.path; let a = 0, b = w.length - 1; while (a < b) { const m = (a + b) >> 1; if (w[m]!.s < s) a = m + 1; else b = m; } return w[a]!; }
 
@@ -208,6 +225,18 @@ export class Stage extends Course {
       case 'surf': { this.steer(0.7); this.go(-0.6, 0.75); this.line(0.2, 0.9, 3); this.begin(); this.go(-7, 1.1); this.add('surf', g.s, 0, 0, 1.2); this.go(-6.4, 0.42); this.line(0.4, 0.8, 2); break; }
       case 'swarm': for (let k = 0; k < 3; k++) { this.steer(0.85); this.go(-R.range(1.5, 7.5), 0.85); } all('jelly', n * 2); this.line(0.15, 0.95, 5); break;
       case 'pack': for (let k = 0; k < 4; k++) { this.steer(0.95); this.go(k % 2 ? -R.range(1, 3) : -R.range(5, 7), 0.72); } all('shark', 7); this.line(0.7, 0.97, 3); break;
+      case 'stream': { this.steer(0.4); const cave = this.roofAt(g.s) < 0; this.go(cave ? -5 : -3, 0.5); const i0 = this.path.length; this.thread(this.level.pace * 3.2, -7.4, cave ? -3 : -1.2); this.flow(i0); break; }
+      case 'jet': { this.steer(0.5); this.go(-2, 0.4); const i0 = this.path.length; this.hop(6.2, 0.7); this.go(-4.4, 0.7); this.flow(i0); break; }
+      case 'bones': case 'galleon': case 'colossus': case 'roots': case 'fleet': { // a landmark, and the water that runs through it
+        this.hop(4, 0.3); this.line(0.5, 0.95, 4); this.begin(); this.go(-3, 0.45); const i0 = this.path.length, s0 = g.s, put = (m: string, s: number, x = 0, turn = 0, y = 0): void => { this.marks.push({ m, s: s0 + s, x, y, turn }); };
+        const long = w === 'bones' ? 34 + n * 6.5 : w === 'galleon' ? 22 + n * 9 : w === 'roots' ? 14 + n * 13 : w === 'fleet' ? 10 + n * 14 : 74;
+        if (w === 'bones') { put('skull', 20); for (let k = 0; k < n; k++) put('rib', 38 + k * 6.5); }
+        else if (w === 'galleon') { for (let k = 0; k < n; k++) { put('hold', 14 + k * 9); if (k % 3 === 1) { const side = k % 2 ? 1 : -1; put('mast', 14 + k * 9, side * 10.4, side > 0 ? Math.PI : 0); } } put('stern', 12 + n * 9); }
+        else if (w === 'roots') for (let k = 0; k < n; k++) put('roots', 14 + k * 13, 0, k % 2 ? Math.PI : 0);
+        else if (w === 'fleet') for (let k = 0; k < n; k++) { const side = k % 2 ? 1 : -1; put('mast', 10 + k * 14, side * R.range(10.5, 13), side > 0 ? Math.PI : 0); put('mast', 16 + k * 14, -side * R.range(17, 26), R.range(-0.8, 0.8)); if (k % 2) put('hold', 14 + k * 14, side * 30, R.range(-0.5, 0.5), -3); if (k === n - 2) put('stern', 14 + k * 14); }
+        else put('colossus', 42);
+        this.thread(long); this.flow(i0); if (this.level.tight > 0.05) for (const s of spots(2, 0.35, 0.9)) this.danger('mine', s, 20); this.go(-2.4, 0.5); break;
+      }
       case 'whale': this.hop(n, 0.4); this.line(0.45, 0.95, 6); this.add('whale', this.at(0.7).s, 0, 0, 1); break;
       case 'finale': this.go(-1.2, 0.5); this.finale = g.s; this.go(-1.2, 0.9); break;
       default: throw new Error(`no such beat: ${w}`);

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bot, SKILLS } from '../src/core/bot';
-import { HAZARDS, NET_TOP } from '../src/core/course';
+import { HAZARDS, NET_TOP, room, where } from '../src/core/course';
 import { CHAPTERS, goalText, LEVELS, PER_CHAPTER, type Level } from '../src/core/levels';
 import { HEARTS, Run } from '../src/core/run';
 import { ROOF, Stage } from '../src/core/stage';
@@ -52,6 +52,25 @@ describe('surging, forks and finales', () => {
   it('every level has a named finale in its last half, and most ask you to choose a way', () => {
     for (const l of LEVELS) { const s = new Stage(l); expect(l.end.name, l.name).not.toBe(''); expect(s.finale / s.finish, l.name).toBeGreaterThan(0.5); expect(s.finale / s.finish, l.name).toBeLessThan(0.85); }
     expect(LEVELS.filter((l) => new Stage(l).items.some((i) => i.kind === 'ridge')).length).toBeGreaterThanOrEqual(14);
+  });
+});
+
+describe('slipstreams and landmarks', () => {
+  const lay = (r: Run): void => { const b = r.body; for (let k = 0; k < 14; k++) r.course.items.push({ id: 9e6 + k, kind: 'flow', x: b.x, y: -3, s: b.s + 10 + k * 3.2, r: 2.2, half: 1, amp: 0, phase: 0, look: 0, done: false, run: 1, nth: k, of: 14 }); };
+  const ride = (y: number): Run & { seen: { type: string; clean?: boolean }[] } => { const r = Run.voyage(LEVELS[0]!); r.course.items.length = 0; r.body.y = -3; lay(r); const seen: { type: string; clean?: boolean }[] = []; r.surge = 0; for (let i = 0; i < 210; i++) { r.body.y = y; r.body.vy = 0; r.step(DT); seen.push(...r.events); r.events.length = 0; } return Object.assign(r, { seen }); };
+  it('riding one from end to end fills the surge and counts; ignoring it costs nothing', () => {
+    const a = ride(-3), b = ride(-8); expect(a.seen.find((e) => e.type === 'ride')?.clean).toBe(true); expect(a.stats.streams).toBe(1); expect(a.surge).toBeGreaterThan(0.5); expect(a.body.s).toBeGreaterThan(b.body.s);
+    expect(b.seen.some((e) => e.type === 'ride')).toBe(false); expect(b.surge).toBe(0); expect(b.hearts).toBe(HEARTS);
+  });
+  it('every level has at least two whole ones, with nothing dangerous inside', () => {
+    for (const l of LEVELS) {
+      const s = new Stage(l), f = s.items.filter((i) => i.kind === 'flow'); expect(new Set(f.map((i) => i.run)).size, l.name).toBeGreaterThanOrEqual(2);
+      for (const i of f) { expect(f.filter((q) => q.run === i.run)).toHaveLength(i.of!); for (const h of s.items) if (HAZARDS.has(h.kind) && Math.abs(h.s - i.s) < 12) expect(room(h, where(h, 0, i.s, { s: 0, x: 0, y: 0 }), i.x, i.y, i.s), `${l.name}: ${h.kind} at ${h.s}`).toBeGreaterThan(0.5); }
+    }
+  });
+  it('landmarks stand clear of caves, of the last act and of anything that swings or stands', () => {
+    const seen = new Set<string>(); for (const l of LEVELS) { const s = new Stage(l); if (!s.marks.length) continue; const a = Math.min(...s.marks.map((m) => m.s)), b = Math.max(...s.marks.map((m) => m.s)); s.marks.forEach((m) => seen.add(m.m)); if (l.id !== 2) expect(b, l.name).toBeLessThan(s.finale); for (const c of s.caves) expect(b < c.from || a > c.to).toBe(true); }
+    expect([...seen].sort()).toEqual(['colossus', 'hold', 'mast', 'rib', 'roots', 'skull', 'stern']);
   });
 });
 

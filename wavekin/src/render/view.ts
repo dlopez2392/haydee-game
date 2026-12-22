@@ -16,13 +16,16 @@ import { coarse } from './lod';
 import { Ocean } from './ocean';
 import { Pipeline } from './pipeline';
 import { Batch, type Look } from './solids';
+import { Streams } from './stream';
 import { Gate, Geysers, Serpent, Whirls } from './spectacle';
+import { aside, followPath, heading, setPath, turning } from './path';
 import { LENS_ROOF, Marks, Nets, Portal, Tunnel, Volts, Weather } from './voyage';
 
 const ROCK: Look = { bump: 0.65, gloss: 10, spec: 0.05, anim: 'palm', shadow: true };
 const PLANT: Look = { bump: 0.25, gloss: 26, spec: 0.16, thin: 0.45, anim: 'plant' };
 const STONE: Look = { bump: 0.6, gloss: 26, spec: 0.16, shadow: true };
 const GEM: Look = { gloss: 90, spec: 0.8, thin: 0.9, irid: 0.45 };
+const BONE: Look = { bump: 0.4, gloss: 34, spec: 0.22, thin: 0.15, glow: 2.4, shadow: true };
 const ICE: Look = { bump: 0.2, gloss: 70, spec: 0.55, thin: 0.55, shadow: true };
 export const MODELS: Record<string, [number, Look]> = {
   staghorn: [80, PLANT], fan: [70, PLANT], tubes: [50, PLANT], brain: [60, { ...PLANT, anim: 'none', bump: 0.5 }], table: [50, PLANT], anemone: [90, { ...PLANT, thin: 0.7 }],
@@ -41,11 +44,12 @@ export const MODELS: Record<string, [number, Look]> = {
   wreck: [10, { ...STONE, anim: 'mane', doubleSide: true }], lighthouse: [4, { ...STONE, shadow: false, glow: 2.4 }], volcano: [4, { gloss: 10, spec: 0.05, glow: 3 }], temple: [8, { ...STONE, glow: 2 }], cinder: [60, { gloss: 14, spec: 0.08, glow: 3.4, shadow: true }],
   shark: [16, { anim: 'fish', gloss: 60, spec: 0.5, glow: 3.4, shadow: true, solid: true }], tentacle: [10, { anim: 'arm', gloss: 60, spec: 0.55, thin: 0.3, glow: 1.7, shadow: true }], kraken: [1, { anim: 'arm', gloss: 50, spec: 0.5, glow: 1.9, shadow: true, solid: true }],
   leviathan: [1, { gloss: 50, spec: 0.5, glow: 2.2, solid: true }], fangs: [2, { gloss: 70, spec: 0.6, solid: true, bump: 0, glow: 0.4 }], fang: [90, { ...STONE, bump: 0.3 }], icefang: [90, { ...ICE, glow: 1.6 }], goal: [1, { gloss: 120, spec: 0.7, glow: 1.7, solid: true, shadow: true }], orb: [18, { gloss: 90, spec: 0.8, glow: 2.4, emit: 0.4 }],
+  rib: [18, BONE], skull: [2, BONE], hold: [14, { ...STONE, glow: 2.2 }], mast: [16, { ...STONE, anim: 'mane', doubleSide: true }], stern: [2, { ...STONE, gloss: 60, spec: 0.3, glow: 1.8 }], colossus: [1, { ...STONE, glow: 2.2 }], roots: [8, { ...STONE, bump: 0.8, anim: 'mane', glow: 2.6 }],
   ridge: [16, { ...STONE, shadow: true }], press: [8, { ...STONE, glow: 3.4, emit: 0.16 }], charge: [5, { gloss: 90, spec: 0.8, glow: 1.5, emit: 0.5 }],
   fish: [110, { anim: 'fish', gloss: 50, spec: 0.5, irid: 0.3, doubleSide: true }], whale: [5, { anim: 'whale', gloss: 40, spec: 0.35, bump: 0.15, shadow: true }], gull: [14, { anim: 'gull', thin: 0.6, doubleSide: true }],
 };
 /** Models with a cheap twin for the distance, and how many grid cells the twin keeps. */
-const FAR_TWIN: Record<string, number> = { staghorn: 15, brain: 11, fan: 18, island: 20, anemone: 11, table: 14, tubes: 11, stack: 20, stack2: 20, boulder: 8, bigberg: 14, wreck: 26, temple: 24, pile: 12, lighthouse: 18, volcano: 26, cinder: 7, ridge: 12, arch: 18, press: 16, column: 14, whale: 12 };
+const FAR_TWIN: Record<string, number> = { staghorn: 15, brain: 11, fan: 18, island: 20, anemone: 11, table: 14, tubes: 11, stack: 20, stack2: 20, boulder: 8, bigberg: 14, wreck: 26, temple: 24, pile: 12, lighthouse: 18, volcano: 26, cinder: 7, rib: 24, skull: 26, hold: 22, mast: 24, stern: 30, colossus: 44, roots: 26, ridge: 12, arch: 18, press: 16, column: 14, whale: 12 };
 const CHUNK = 30, FAR = 60, NEAR_VIEW = 190, FAR_VIEW = 430;
 const TAU = Math.PI * 2, UP_Y = new THREE.Vector3(0, 1, 0);
 const ease = (a: number, b: number, k: number, dt: number): number => b + (a - b) * Math.exp(-k * dt);
@@ -83,7 +87,7 @@ export class View {
   private tunnel = new Tunnel(); private nets = new Nets(); private volts = new Volts(); private marks = new Marks(); private portal = new Portal(); private weather = new Weather();
   private dark = 0; private intro = 0; private outro = 0; private struck = 0; private sunk = 0; private o: Spot = { s: 0, x: 0, y: 0 }; private strikeIn = 2;
   private leaving = 0; private rideX = 0;
-  private surfs = new Surfs(); private pours = new Pours(); private shock = new Shock(); private surged = 0;
+  private surfs = new Surfs(); private pours = new Pours(); private shock = new Shock(); private streams = new Streams(); private ride = 0; private surged = 0;
   /** Pieces of what a surge broke. */
   private debris: { m: string; x: number; y: number; z: number; vx: number; vy: number; vz: number; a: number; w: number; k: number; t: number; c: readonly [number, number, number]; g: number }[] = [];
   private top = new Map<string, number>();
@@ -104,7 +108,7 @@ export class View {
     this.bubbles = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 16); this.bubbles.frustumCulled = false; this.bubbles.layers.set(LAYER.clear);
     this.shell = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 1); this.shell.frustumCulled = false; this.shell.layers.set(LAYER.clear); this.shell.visible = false;
     this.scene.add(this.serpent.body, this.whirls.mesh, this.geysers.mesh, this.gate.group, this.shell);
-    this.scene.add(this.tunnel.mesh, this.nets.mesh, this.volts.mesh, this.marks.mesh, this.portal.group, this.weather.mesh, this.surfs.mesh, this.pours.mesh, this.shock.mesh);
+    this.scene.add(this.tunnel.mesh, this.nets.mesh, this.volts.mesh, this.marks.mesh, this.portal.group, this.weather.mesh, this.surfs.mesh, this.pours.mesh, this.shock.mesh, this.streams.mesh);
     this.scene.add(this.hero.mesh, this.pod.mesh, this.ocean.surface, this.ocean.bed, this.ocean.sky, this.bubbles, this.particles.mesh, this.trails.mesh, this.splashes.mesh);
     this.scene.matrixWorldAutoUpdate = true;
   }
@@ -130,7 +134,7 @@ export class View {
 
   /** Sets the scene for one level, or for the endless sea with null. */
   async set(level: Level | null, stage: Stage | null): Promise<void> {
-    this.level = level; this.stage = stage; this.look = level ? LOOKS[level.look]! : null; this.reset(); this.dark = 0; this.portal.hide(); this.tunnel.mesh.visible = false;
+    this.level = level; this.stage = stage; setPath({ much: (level?.bends ?? 0.8) * (this.calm ? 0.4 : 1), often: level?.quick ?? 1, seed: level?.id ?? 3 }); this.look = level ? LOOKS[level.look]! : null; this.reset(); this.dark = 0; this.portal.hide(); this.tunnel.mesh.visible = false;
     sea.swell = U.uSwell.value = level?.swell ?? 1; if (this.look?.cave) this.tunnel.dress(this.look.cave, this.look.fang === 'icefang' && this.look.id === 'icecave');
     if (this.look) await this.loadSky(this.look.sky ?? this.look.id);
   }
@@ -153,7 +157,7 @@ export class View {
     const v3 = (u: THREE.Vector3, x: number[], y: number[], m = 1): void => { u.set(x[0]! + (y[0]! - x[0]!) * k, x[1]! + (y[1]! - x[1]!) * k, x[2]! + (y[2]! - x[2]!) * k).multiplyScalar(m); };
     const n = (x: number, y: number): number => x + (y - x) * k;
     v3(U.uSunCol.value, a.sunCol, b.sunCol); v3(U.uAmbT.value, a.ambT, b.ambT); v3(U.uAmbB.value, a.ambB, b.ambB); v3(U.uShallow.value, a.shallow, b.shallow); v3(U.uDeep.value, a.deep, b.deep); v3(U.uAbsorb.value, a.absorb, b.absorb); v3(U.uFoam.value, a.foam, b.foam); v3(U.uVeil.value, a.veil!, b.veil!); v3(U.uBelow.value, a.below!, b.below!); U.uMagma.value = THREE.MathUtils.lerp(a.magma ?? 0, b.magma ?? 0, k);
-    U.uSun.value.copy(sunDir(a)).lerp(sunDir(b), k).normalize(); U.uHazeD.value = n(a.haze, b.haze); U.uCausK.value = n(a.caus, b.caus); U.uDisc.value = n(a.disc, b.disc); this.pipe.fx.exposure = n(a.exposure, b.exposure);
+    U.uSun.value.copy(sunDir(a)).lerp(sunDir(b), k).applyAxisAngle(UP_Y, heading()).normalize(); U.uHazeD.value = n(a.haze, b.haze); U.uCausK.value = n(a.caus, b.caus); U.uDisc.value = n(a.disc, b.disc); this.pipe.fx.exposure = n(a.exposure, b.exposure);
     const bu = (this.ocean.bed.material as THREE.ShaderMaterial).uniforms, c1 = new THREE.Color(), c2 = new THREE.Color();
     c1.set(a.sand).lerp(c2.set(b.sand), k); (bu['uSand']!.value as THREE.Vector3).set(c1.r, c1.g, c1.b); c1.set(a.sand2).lerp(c2.set(b.sand2), k); (bu['uSand2']!.value as THREE.Vector3).set(c1.r, c1.g, c1.b);
     // under rock the daylight goes, and what is left comes from the walls
@@ -165,7 +169,7 @@ export class View {
   // ---- scenery, rebuilt only when a new chunk scrolls in
   private scatter(s: number): void {
     const key = `${Math.floor(s / CHUNK)}`; if (key === this.decorKey) return; this.decorKey = key;
-    this.decor.length = 0;
+    this.decor.length = 0; const b0 = this.at(s);
     const put = (list: Decor[], chunk: number, size: number, salt: number, b: Biome, far: boolean): void => {
       const r = new Rng(chunk * 7919 + salt);
       for (const d of list) {
@@ -190,6 +194,7 @@ export class View {
       for (let z = q.from + 5; z < q.to + 4; z += 6.5) for (const x of [-16.5, -6.5, 0, 6.5, 16.5]) { const sc = r.range(4.4, 6.4), up = z < q.from + 10 || z > q.to - 8 ? 0.75 : r.range(0.6, 1.5); this.decor.push({ m: 'boulder', mat: new THREE.Matrix4().compose(this.V.set(x + r.range(-1.5, 1.5), Math.abs(x) > 10 ? -2.6 : sc * up * 0.62 - 0.5, -z), this.Q.setFromEuler(this.E.set(0, r.next() * TAU, 0)), this.Sc.set(sc, sc * up * 0.8, sc)), c: new THREE.Color(...this.at(z).rock), g: 0 }); }
       for (const z of [q.from + 2, q.to - 2]) for (const x of [-14.5, 14.5]) for (let y = -14; y < 0; y += 5) this.decor.push({ m: 'boulder', mat: new THREE.Matrix4().compose(this.V.set(x + r.range(-0.8, 0.8), y, -z), this.Q.setFromEuler(this.E.set(r.next(), r.next() * TAU, 0)), this.Sc.setScalar(r.range(3.4, 4.6))), c: new THREE.Color(...this.at(z).rock), g: 0 });
     }
+    for (const q of this.stage?.marks ?? []) if (q.s > s - 60 && q.s < s + FAR_VIEW) this.decor.push({ m: q.m, mat: new THREE.Matrix4().makeRotationY(q.turn).setPosition(q.x, q.y, -q.s), c: new THREE.Color(1, 1, 1), g: b0.glow });
     if (this.look) return;
     const half = BIOME_LENGTH / 2;
     for (let k = Math.max(1, Math.floor((s - 30) / half)); k * half < s + 340; k++) {
@@ -328,6 +333,8 @@ export class View {
       case 'jump': if (e.y < -0.6) burst(16, e.x, e.y, z, 5, P.bubble, null, 0.14, 0.9); this.punch = Math.max(this.punch, 0.25); break;
       case 'spent': break;
       case 'whirl': burst(7, e.x, e.y, z, 6, P.spark, new THREE.Color('#7dfff2'), 0.13, 0.5); this.punch = Math.max(this.punch, 0.35); break;
+      case 'flow': { const a = R() * TAU, u = Math.min(1, e.n / 14); for (let i = 0; i < 2; i++) { const q = a + i * Math.PI; p.emit(i ? P.star : P.spark, run.body.x + Math.cos(q) * 1.25, run.body.y + Math.sin(q) * 1.25, z - 2, -Math.sin(q) * 5, Math.cos(q) * 5, -18, i ? 0.42 : 0.17, 0.5, 0.6 + 1.1 * u, 1.5 - 0.3 * u, 1.6 - 1.1 * u); } this.punch = Math.max(this.punch, 0.12 + 0.16 * u); break; }
+      case 'ride': if (e.clean) { this.flash = 0.22; this.punch = 1; this.twirl(1); burst(36, e.x, e.y, z, 11, P.spark, new THREE.Color('#ffd86a'), 0.22, 0.8); burst(9, e.x, e.y, z, 7, P.star, new THREE.Color('#fff0a0'), 0.85, 0.8); } else burst(12, e.x, e.y, z, 7, P.star, new THREE.Color('#8ffff0'), 0.6, 0.6); break;
       case 'geyser': this.splash(e.x, z, 1.5, 24); this.punch = 1; this.shake = Math.max(this.shake, 0.4); this.twirl(1); burst(22, e.x, 1, z, 8, P.mist, new THREE.Color('#ffe2c8'), 1.5, 0.9); break;
       case 'bell': this.lilies.push({ x: e.x, s: e.s, t: 0 }); this.ring(e.x, z, 1.3); burst(26, e.x, 0.8, z, 8, P.spark, new THREE.Color('#ffb0e8'), 0.17, 0.8); burst(6, e.x, 1, z, 5, P.star, new THREE.Color('#ffe45c'), 0.7, 0.7); this.punch = 0.7; this.tumble(1); break;
       case 'plate': for (let i = 0; i < 26; i++) { const a = R() * TAU, v = 3 + R() * 9; p.emit(P.drop, e.x + Math.cos(a) * 1.4 * R(), 0.2, z + Math.sin(a) * 1.4, Math.cos(a) * v, 5 + R() * 9, Math.sin(a) * v - 14, 0.12 + R() * 0.16, 1, 1.5, 1.8, 2); } burst(14, e.x, 0.3, z, 8, P.star, new THREE.Color('#bff4ff'), 0.6, 0.6); this.ring(e.x, z, 1.2); this.shake = Math.max(this.shake, 0.3); this.punch = Math.max(this.punch, 0.6); break;
@@ -373,7 +380,7 @@ export class View {
 
   /** Things about to hit the lens shrink away, so the way ahead is never blocked. */
   private clear(x: number, y: number, z: number): number { const c = this.cam.position, d = Math.hypot(x - c.x, y - c.y, z - c.z); return THREE.MathUtils.smoothstep(d, 1.6, 5); }
-  private paceNow = 20;
+  private paceNow = 20; private bank = 0;
   private follower(i: number): { x: number; y: number; s: number; vx: number; vy: number } | null {
     const rank = Math.floor(i / 2), lag = (2.1 + rank * 0.5) / Math.max(12, this.paceNow); const now = this.hist[0]; if (!now) return null; const want = now.t - lag;
     for (let k = 1; k < this.hist.length; k++) { const a = this.hist[k]!, b = this.hist[k - 1]!; if (a.t <= want) { const q = (want - a.t) / Math.max(1e-5, b.t - a.t), l = (u: number, v: number): number => u + (v - u) * q; const row = (i % 2 ? 1 : -1) * (1.05 + rank * 0.40); return { x: l(a.x, b.x) + row, y: l(a.y, b.y) + Math.sin(this.time * 3 + i * 2) * 0.13, s: l(a.s, b.s), vx: l(a.vx, b.vx), vy: l(a.vy, b.vy) }; } }
@@ -386,7 +393,7 @@ export class View {
   frame(pose: Pose, run: Run | null, dt: number, aspect: number, dead = 0): void {
     this.time += dt; const t = run ? run.time : this.time; U.uTime.value = this.time;
     const s = pose.s, rush = run ? run.rush > 0 : false;
-    const b = this.light(s); this.scatter(s);
+    followPath(s); const b = this.light(s); this.scatter(s);
     // hero
     const wy = waveHeight(pose.x, -s, this.time) * Math.exp(-Math.abs(pose.y) * 0.7), hy = pose.y + wy;
     const under = pose.y < 0;
@@ -410,7 +417,7 @@ export class View {
     // only what the lens can see (shadow casters get extra room), cheaper twins further out, and coral grows in instead of popping
     const seaDecor = this.pipe.quality.ratio < 1 ? 58 : 84, nearK = this.pipe.quality.ratio < 1 ? 0.6 : 1, vm = this.cam.matrixWorldInverse, ty = Math.tan((this.cam.fov * Math.PI) / 360) * 1.06, tx = ty * this.cam.aspect;
     for (const d of this.decor) {
-      const e = d.mat.elements, r = this.radius.get(d.m)! * Math.hypot(e[4]!, e[5]!, e[6]!), p = this.V.set(e[12]!, e[13]!, e[14]!).applyMatrix4(vm), far = -p.z, room = r + (MODELS[d.m]![1].shadow ? 9 : 1);
+      const e = d.mat.elements, r = this.radius.get(d.m)! * Math.hypot(e[4]!, e[5]!, e[6]!), p = this.V.set(e[12]! + aside(e[14]!), e[13]!, e[14]!).applyMatrix4(vm), far = -p.z, room = r + (MODELS[d.m]![1].shadow ? 9 : 1);
       if (far < -room || Math.abs(p.x) > Math.max(far, 0) * tx + room * 1.25 || Math.abs(p.y) > Math.max(far, 0) * ty + room * 1.4) continue;
       const small = MODELS[d.m]![1].anim === 'plant' || e[13]! < -5; let m = d.mat;
       if (small && far > seaDecor - 14) { if (far > seaDecor) continue; m = this.M.copy(d.mat).scale(this.Sc.setScalar((seaDecor - far) / 14)); }
@@ -419,6 +426,7 @@ export class View {
     }
     this.whirls.begin(); this.geysers.begin(); this.nets.begin(); this.volts.begin(); this.marks.begin(); this.surfs.begin(); this.pours.begin(); for (const l of this.lilies) l.t += dt; this.lilies = this.lilies.filter((l) => l.t < 2);
     const nb = run ? this.items(run.course.items, s, t, pose) : 0; this.bubbles.count = nb; this.bubbles.visible = nb > 0; this.bubbles.instanceMatrix.needsUpdate = true;
+    this.ride = ease(this.ride, run && run.flowT > 0 ? 1 : 0, 7, dt); this.streams.update(run?.course.items ?? [], s, this.ride);
     this.voyage(pose, run, dt); this.whirls.end(); this.geysers.end(); this.nets.end(); this.volts.end(); this.marks.end(); this.surfs.end(); this.pours.end(); this.shatter(dt, s);
     if (this.serpent.active) { this.serpent.update(s, pose.speed, !run || !run.coil, this.time, dt); if (this.serpent.active) this.batches.get('serpent')!.add(this.serpent.pose, 1, 1, 1, 1); }
     const door = run?.gate; if (door && run) this.gate.show(run.offers(door), door.s, Run.lane(pose.x), pose.y, door.s - s, dt); else this.gate.hide();
@@ -488,7 +496,7 @@ export class View {
   }
 
   private camera(p: Pose, run: Run | null, hy: number, dt: number, aspect: number): void {
-    this.paceNow = p.speed;
+    this.paceNow = p.speed; this.bank = ease(this.bank, run ? turning() * 11 : 0, 2.5, dt);
     const c = this.cam, tall = aspect < 0.8; this.punch = Math.max(0, this.punch - dt * 1.7); this.shake = Math.max(0, this.shake - dt * 2.4);
     if (!run) { // menu: drift around the front of the kin
       const a = 2.62 + Math.sin(this.time * 0.17) * 0.42, d = tall ? 6.1 : 5.2; this.side = 1;
@@ -501,7 +509,7 @@ export class View {
     let y = this.camY; const surf = waveHeight(this.camX, c.position.z, this.time); if (side > 0) y = Math.max(y, surf + 0.75); else y = Math.min(y, surf - 0.65); if (this.stage && Math.max(this.stage.roofAt(p.s - this.dist), this.stage.roofAt(p.s)) < 0) y = Math.min(y, LENS_ROOF);
     this.dist = ease(this.dist, (tall ? 7.7 : 6.9) + run.body.boost * 0.10 + (run.rush > 0 ? 0.9 : 0) + Math.min(1.1, run.pod * 0.1) - (p.air ? -0.5 : 0), 4, dt); this.lookY = ease(this.lookY, hy * 0.80 - lift * 0.55 + (hy < -1.5 ? 0.1 : 0.55), 8, dt);
     const k = this.calm ? 0 : this.shake * this.shake * 0.35, n = (q: number): number => Math.sin(this.time * 47 + q) * Math.sin(this.time * 31 + q * 2) * k;
-    c.position.set(this.camX + n(0), y + n(3), -p.s + this.dist); c.up.set(this.calm ? 0 : -p.vx * 0.006, 1, 0).normalize(); c.lookAt(this.camX * 0.75 + p.x * 0.25, this.lookY + (y - hy) * 0.12, -p.s - 9);
+    c.position.set(this.camX + n(0), y + n(3), -p.s + this.dist); c.up.set(this.calm ? 0 : -p.vx * 0.006 + this.bank, 1, 0).normalize(); c.lookAt(this.camX * 0.75 + p.x * 0.25, this.lookY + (y - hy) * 0.12, -p.s - 9);
     // the opening shot comes round from the front; the closing one goes back there
     this.intro = this.hold ? 2 : Math.max(0, this.intro - dt); if (this.outro > 0) this.outro += dt; const turn = Math.max(THREE.MathUtils.smoothstep(this.intro / 2, 0, 1), this.outro > 0 && !this.calm ? THREE.MathUtils.smoothstep(this.outro / 1.6, 0, 1) * 0.94 : 0);
     if (turn > 0) { const a = turn * 2.75, r = this.dist * (1 - turn * (this.hold ? 0.02 : 0.18)), k = Math.min(1, turn * 2.5); this.low = this.hold ? 1 : Math.max(0, this.low - dt * 1.4); const low = tall ? this.low * this.low * (3 - 2 * this.low) * r * 0.42 : 0; c.position.set(p.x + Math.sin(a) * r + (this.camX - p.x) * (1 - k), y + (Math.max(hy + 1.7, 1.5) - y) * k, -p.s + Math.cos(a) * r); c.up.set(0, 1, 0); const aside = aspect > 1.5 ? this.low * -2.1 : 0; c.lookAt(aside + p.x * k + (this.camX * 0.75 + p.x * 0.25) * (1 - k), hy * k + this.lookY * (1 - k) + 0.3 * k - low, -p.s - 9 * (1 - k)); }

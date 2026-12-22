@@ -9,6 +9,7 @@ export type Kind = 'pearl' | 'kin' | 'ring' | 'pillar' | 'mine' | 'jelly' | 'bar
   | 'swing' | 'shark' | 'rock' | 'bolt' | 'arc' | 'net' | 'arm' | 'fang' // the Voyage's own dangers, most of them on the move
   | 'topple' | 'press' | 'pour' | 'surf' | 'ridge' // the great ones: felled columns, closing gates, falls of fire, rogue waves, and the rock that splits the way
   | 'charge' | 'whale' // fuel for a surge, and company
+  | 'flow' // one step of a slipstream: a ribbon of fast water to stay inside
   | 'orb'; // what a duel is won with
 
 export interface Item {
@@ -30,6 +31,8 @@ export interface Item {
   sway?: number; rate?: number;
   /** A star prize shut in crystal: only a surge breaks it out. */
   shell?: boolean;
+  /** For a slipstream: which one this is a step of, which step, and how many there are. */
+  run?: number; nth?: number; of?: number;
 }
 
 export const HAZARDS: ReadonlySet<Kind> = new Set<Kind>(['pillar', 'mine', 'jelly', 'bar', 'swing', 'shark', 'rock', 'bolt', 'arc', 'net', 'arm', 'fang', 'topple', 'press', 'pour', 'surf', 'ridge']);

@@ -12,7 +12,7 @@ describe('progress', async () => {
     expect(won).toHaveLength(1); expect(s.pearls).toBe(pay); expect(s.goals).toHaveLength(3); expect(new Set(s.goals.map((x) => x.id)).size).toBe(3);
   });
   it('always has a next goal until every tier is done, then stops cleanly', () => {
-    const s = load(), all = stats({ pearls: 1e6, rings: 1e6, rescued: 1e6, near: 1e6, perfect: 1e6, bestStreak: 99, rushes: 1e6, maxPod: 12, barrels: 1e6, chests: 1e6, rides: 1e6 }); let n = 0;
+    const s = load(), all = stats({ pearls: 1e6, rings: 1e6, rescued: 1e6, near: 1e6, perfect: 1e6, bestStreak: 99, rushes: 1e6, maxPod: 12, barrels: 1e6, chests: 1e6, rides: 1e6, streams: 1e6 }); let n = 0;
     while (s.goals.length && n++ < 200) settle(s, all, { score: 1e9, metres: 1e6, biome: 0 });
     expect(s.goals).toHaveLength(0); expect(s.done).toBe(GOALS.length * 5); expect(startPod(s)).toBe(4);
   });
