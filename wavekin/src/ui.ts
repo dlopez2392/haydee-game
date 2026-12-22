@@ -3,7 +3,7 @@ import { BOONS, boonInfo, type Boon } from './core/boons';
 import { MATES, MAX_LEVEL, PATH, toolInfo, TOOLS, UPGRADES, type Mate, type Tool, type Upgrade } from './core/meta';
 import { levelPicture, PICTURE, skinPicture, THING } from './pictures';
 import { CHAPTERS, chapterOf, goalText, LEVELS, PER_CHAPTER, type Level } from './core/levels';
-import { FAR, HEARTS, type Lost } from './core/run';
+import { FAR, HEARTS, SURGES, type Lost } from './core/run';
 import { BIOME_LIST } from './render/biomes';
 import { SKINS } from './render/kin';
 import { canBefriend, canClaim, canUpgrade, chapterOpen, endlessOpen, ENDLESS_AT, goalView, levelOpen, nextLevel, starsOf, starTotal, wonLevel, type Haul, levelOf, nextCost, nextStep, startPod, type Save, type Settings } from './save';
@@ -20,6 +20,8 @@ const ICON = {
   lock: I('<path d="M7 10V7.500a5 5 0 0 1 10 0V10h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm2.600 0h4.800V7.500a2.400 2.400 0 0 0-4.800 0Z"/>'),
   hoop: I('<path fill-rule="evenodd" d="M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19Zm0 4a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11Z"/>'),
   spark: I('<path d="M12 1.500 14.400 9.600 22.500 12l-8.100 2.400L12 22.500l-2.400-8.100L1.500 12l8.100-2.400Z"/>'),
+  bolt: I('<path d="M13.800 1.500 4.500 13.600h5.700L8.600 22.500l10.900-13.300h-6.300Z"/>'),
+  shell: I('<path fill-rule="evenodd" d="M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19Zm0 2.400a7.100 7.100 0 1 0 0 14.200 7.100 7.100 0 0 0 0-14.200Zm-3.400 1.800a2.200 1.400 0 1 1-.8 3.400 2.200 1.400 0 0 1 .8-3.400Z"/>'),
   flag: I('<path d="M5 2.500h2.500v1.200c4-1.700 6.500 1.800 11.500 0V14c-5 1.800-7.500-1.700-11.500 0v7.500H5Z"/>'),
   jaws: I('<path d="M2 4h20v5l-2.500 4.500L17 9l-2.500 5L12 9l-2.500 5L7 9l-2.500 4.500L2 9Zm0 16v-2l3-3.500L8 18l4-3.500L16 18l3-3.500 3 3.500v2Z"/>'),
   check: I('<path d="m9.500 18.500-6-6 2.500-2.500 3.500 3.500 8.500-8.500 2.500 2.500Z"/>'),
@@ -28,9 +30,9 @@ const ICON = {
 const PEARL = '<i class="pearl"></i>';
 const clock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const fmt = (n: number): string => Math.floor(n).toLocaleString('en');
-export interface Handlers { play(daily: boolean): void; level(id: number): void; go(): void; retry(): void; pause(): void; resume(): void; home(): void; again(): void; revive(): void; map(): void; shop(): void; buy(id: string): void; unpreview(): void; upgrade(u: Upgrade): void; mate(m: Mate): void; claim(): void; from(world: number): void; set(s: Partial<Settings>): void; click(): void }
+export interface Handlers { play(daily: boolean): void; level(id: number): void; go(): void; retry(): void; help(): void; pause(): void; resume(): void; home(): void; again(): void; revive(): void; map(): void; shop(): void; buy(id: string): void; unpreview(): void; upgrade(u: Upgrade): void; mate(m: Mate): void; claim(): void; from(world: number): void; set(s: Partial<Settings>): void; click(): void }
 export interface Result { score: number; best: boolean; metres: number; pearls: number; pod: number; rings: number; perfect: number; place: string; goals: { text: string; pay: number }[]; short: number; boons: Partial<Record<Boon, number>>; canRevive: boolean; daily: boolean; extra: number }
-export interface LevelResult { level: Level; prizes: readonly number[]; hearts: number; pearls: number; haul: Haul | null; goals: { text: string; pay: number }[]; time: number; progress: number; best: number; lost: Lost | null; got: number; need: number; canRevive: boolean }
+export interface LevelResult { level: Level; prizes: readonly number[]; hearts: number; pearls: number; haul: Haul | null; goals: { text: string; pay: number }[]; time: number; progress: number; best: number; lost: Lost | null; got: number; need: number; canRevive: boolean; help: boolean }
 export const REVIVE_COST = 100;
 const GOAL_ICON = { reach: ICON.flag, escape: ICON.jaws, rescue: ICON.heart, hoops: ICON.hoop, orbs: ICON.spark };
 
@@ -49,7 +51,7 @@ export class Ui {
     g('pause').addEventListener('click', () => on.pause());
     this.sheet.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (!b || (b as HTMLButtonElement).disabled) return; on.click(); const [a, v] = b.dataset['do']!.split(':');
-      switch (a) { case 'play': on.play(false); break; case 'daily': on.play(true); break; case 'go': on.go(); break; case 'lv': on.level(Number(v)); break; case 'retry': on.retry(); break; case 'map': on.map(); break; case 'endless': this.endless(); break; case 'again': on.again(); break; case 'home': on.home(); break; case 'resume': on.resume(); break; case 'revive': on.revive(); break; case 'kin': this.kin(); break; case 'goals': this.goals(); break; case 'settings': this.settings(); break; case 'ups': on.shop(); this.ups(); break; case 'level': on.upgrade(v as Upgrade); this.ups(v); break; case 'friends': this.friends(); break; case 'mate': on.mate(v as Mate); this.friends(v as Mate); break; case 'path': this.path(); break; case 'claim': on.claim(); this.path(); break; case 'from': on.from(Number(v)); this.endless(); break; case 'menu': on.unpreview(); this.menu(); break; case 'buy': on.buy(v!); this.kin(v!); break; case 'toggle': { const k = v as 'sound' | 'music' | 'haptics' | 'calm'; on.set({ [k]: !this.save.settings[k] }); this.settings(); break; } case 'touch': on.set({ touch: v as Settings['touch'] }); this.settings(); break; case 'quality': on.set({ quality: v as Settings['quality'] }); this.settings(); break; }
+      switch (a) { case 'play': on.play(false); break; case 'daily': on.play(true); break; case 'go': on.go(); break; case 'lv': on.level(Number(v)); break; case 'retry': on.retry(); break; case 'help': on.help(); break; case 'map': on.map(); break; case 'endless': this.endless(); break; case 'again': on.again(); break; case 'home': on.home(); break; case 'resume': on.resume(); break; case 'revive': on.revive(); break; case 'kin': this.kin(); break; case 'goals': this.goals(); break; case 'settings': this.settings(); break; case 'ups': on.shop(); this.ups(); break; case 'level': on.upgrade(v as Upgrade); this.ups(v); break; case 'friends': this.friends(); break; case 'mate': on.mate(v as Mate); this.friends(v as Mate); break; case 'path': this.path(); break; case 'claim': on.claim(); this.path(); break; case 'from': on.from(Number(v)); this.endless(); break; case 'menu': on.unpreview(); this.menu(); break; case 'buy': on.buy(v!); this.kin(v!); break; case 'toggle': { const k = v as 'sound' | 'music' | 'haptics' | 'calm'; on.set({ [k]: !this.save.settings[k] }); this.settings(); break; } case 'touch': on.set({ touch: v as Settings['touch'] }); this.settings(); break; case 'quality': on.set({ quality: v as Settings['quality'] }); this.settings(); break; }
     });
   }
   /** Whether the friends page is open: the view brings the friend up close. */
@@ -100,20 +102,22 @@ export class Ui {
     this.show('panel over fail', `<p class="where">Level ${r.level.id + 1}, ${r.level.name}</p><h2>${r.lost === 'caught' ? 'Caught!' : r.lost === 'short' ? 'Too many missed' : pc >= 85 ? 'So close!' : 'Out of hearts'}</h2>
       <div class="far"><i class="prog"><u style="width:${pc}%"></u></i><b style="left:${Math.max(6, Math.min(94, pc))}%">${pc}%</b></div><p class="note">${r.lost === 'short' ? `You had ${r.got} of ${r.need}. ${left} more ${what} would have done it` : r.progress > r.best && r.best > 0 ? 'Your furthest yet' : r.best < 1 && r.best > r.progress ? `Your furthest is ${Math.floor(r.best * 100)}%` : goalText(r.level)}</p>
       ${r.goals.length ? `<ul class="won">${r.goals.map((g) => `<li>${g.text}<span>${PEARL}+${g.pay}</span></li>`).join('')}</ul>` : ''}
-      <button class="big" data-do="retry">Try again</button>${r.canRevive ? `<button class="soft" data-do="revive">Carry on from here ${PEARL}${REVIVE_COST}</button>` : ''}<div class="two"><button class="soft" data-do="map">Map</button><button class="soft${canUpgrade(this.save) ? ' dot' : ''}" data-do="ups">Upgrades</button></div>`);
+      ${r.help ? `<button class="big two-line" data-do="help">Try with a shell<small>It takes the first hit for you</small></button><button class="soft" data-do="retry">Try again without</button>` : '<button class="big" data-do="retry">Try again</button>'}${r.canRevive ? `<button class="soft" data-do="revive">Carry on from here ${PEARL}${REVIVE_COST}</button>` : ''}<div class="two"><button class="soft" data-do="map">Map</button><button class="soft${canUpgrade(this.save) ? ' dot' : ''}" data-do="ups">Upgrades</button></div>`);
   }
   private endless(): void {
     const s = this.save;
     this.show('panel mid', `<h2>Endless</h2><p class="note">No finish, no hearts. How far can you take your pod?</p>${s.worlds ? `<div class="seg from"><div>${BIOME_LIST.slice(0, s.worlds + 1).map((b, i) => `<button data-do="from:${i}" aria-pressed="${s.start === i}">${b.name}</button>`).join('')}</div></div>` : ''}<button class="big two-line" data-do="play">Swim<small>${s.best ? `Best ${fmt(s.best)}` : 'Set your first best'}</small></button><button class="soft" data-do="daily">Daily tide</button><button class="soft" data-do="menu">Back</button>`);
   }
   /** What the level needs you to know, and nothing else. */
-  level(l: Level, r: { hearts: number; got: number; need: number; progress: number; prizes: readonly number[]; gap: number; marks: readonly number[] }): void {
+  level(l: Level, r: { hearts: number; got: number; need: number; progress: number; prizes: readonly number[]; gap: number; marks: readonly number[]; last: number }): void {
     this.put('hearts', `${r.hearts}`, () => { this.q['hearts']!.innerHTML = Array.from({ length: Math.max(HEARTS, r.hearts) }, (_, i) => `<i class="${i < r.hearts ? 'on' : i === r.hearts ? 'off' : 'gone'}">${ICON.heart}</i>`).join(''); });
-    const p = Math.round(r.progress * 400) / 4; this.put('track', `${p}|${r.prizes.join()}`, () => { const e = this.q['track']!; if (!e.lastElementChild!.childElementCount) e.lastElementChild!.innerHTML = r.marks.map((m) => `<b style="left:${m * 100}%">${ICON.goal}</b>`).join('') + `<em>${ICON.flag}</em>`; [...e.querySelectorAll('b')].forEach((b, k) => b.classList.toggle('got', r.prizes.includes(k))); (e.children[0] as HTMLElement).style.width = `${p}%`; (e.children[1] as HTMLElement).style.left = `${p}%`; });
+    const p = Math.round(r.progress * 400) / 4; this.put('track', `${p}|${r.prizes.join()}`, () => { const e = this.q['track']!; if (!e.lastElementChild!.childElementCount) e.lastElementChild!.innerHTML = r.marks.map((m) => `<b style="left:${m * 100}%">${ICON.goal}</b>`).join('') + `<s style="left:${r.last * 100}%"></s><em>${ICON.flag}</em>`; [...e.querySelectorAll('b')].forEach((b, k) => b.classList.toggle('got', r.prizes.includes(k))); (e.children[0] as HTMLElement).style.width = `${p}%`; (e.children[1] as HTMLElement).style.left = `${p}%`; });
     this.put('goal', `${r.got}/${r.need}`, () => { const e = this.q['goal']!; e.hidden = !r.need; e.innerHTML = `${GOAL_ICON[l.goal.kind]}<b>${Math.min(r.got, r.need)}</b>/${r.need}`; e.className = r.got >= r.need ? 'done' : ''; if (r.got) { void e.offsetWidth; e.classList.add('bump'); } });
     const near = l.chase ? Math.max(0, 1 - r.gap / 20) : 0, m = Math.max(1, Math.round(r.gap)); this.put('behind', `${l.chase ? m : ''}`, () => { const e = this.q['behind']!; e.hidden = !l.chase; e.innerHTML = `${ICON.jaws}<b>${m} m</b><i><u style="width:${(1 - r.gap / FAR) * 100}%"></u></i>`; e.classList.toggle('hot', m < 12); });
     this.edge(near);
   }
+  /** The last act: the bar's hot stretch lights up. */
+  finale(): void { this.hud.classList.add('last'); }
   private edge(k: number): void { const v = `${Math.round(k * 20) / 20}`; this.put('edge', v, () => (this.q['edge']!.style.opacity = v)); }
   /** Covers the change of scene. */
   curtain(on: boolean): void { this.q['curtain']!.classList.toggle('on', on); }
@@ -175,9 +179,10 @@ export class Ui {
     g.hidden = false; this.put('lane', `${lane}`, () => [...g.children].forEach((c, k) => c.classList.toggle('on', k === lane)));
   }
   /** Tools in hand, big and ready to tap, and the ones running, with the time they have left. */
-  tools(bag: readonly Tool[], on: Record<'dash' | 'magnet' | 'bubble', number>, long: number): void {
+  tools(bag: readonly Tool[], on: Record<'dash' | 'magnet' | 'bubble', number>, long: number, surge = -1, going = false): void {
     const run = TOOLS.filter((t) => t.id !== 'storm' && on[t.id as 'dash'] > 0);
-    this.put('tools', `${bag.join()}|${run.map((t) => t.id).join()}`, () => { this.q['tools']!.innerHTML = run.map((t) => `<i class="run" data-t="${t.id}" style="--c:${t.colour}"><img src="${PICTURE[t.id]}" alt=""></i>`).join('') + bag.map((t, k) => `<i class="${k ? 'next' : 'held'}" style="--c:${toolInfo(t).colour}"><img src="${PICTURE[t]}" alt="">${k ? '' : '<b>Tap</b>'}</i>`).reverse().join(''); });
+    this.put('tools', `${bag.join()}|${run.map((t) => t.id).join()}|${Math.floor(surge)}|${going}`, () => { this.q['tools']!.innerHTML = run.map((t) => `<i class="run" data-t="${t.id}" style="--c:${t.colour}"><img src="${PICTURE[t.id]}" alt=""></i>`).join('') + bag.map((t, k) => `<i class="${k ? 'next' : 'held'}" style="--c:${toolInfo(t).colour}"><img src="${PICTURE[t]}" alt="">${k ? '' : '<b>Tap</b>'}</i>`).reverse().join('') + (surge < 0 ? '' : `<i class="surge${surge >= 1 ? ' ready' : ''}${going ? ' going' : ''}${bag.length ? ' wait' : ''}">${ICON.bolt}<s>${Array.from({ length: SURGES }, (_, k) => `<u${k < Math.floor(surge) ? ' class="f"' : ''}></u>`).join('')}</s>${surge >= 1 && !bag.length ? '<b>Tap</b>' : ''}</i>`); });
+    if (surge >= 0) { const k = `${Math.round((surge >= SURGES ? 1 : surge % 1) * 40) * 9}deg`; this.put('charge', `${k}|${this.last['tools']}`, () => this.q['tools']!.querySelector<HTMLElement>('.surge')?.style.setProperty('--k', k)); }
     for (const e of this.q['tools']!.querySelectorAll<HTMLElement>('.run')) { const t = e.dataset['t'] as 'dash'; e.style.setProperty('--k', `${Math.min(1, on[t] / (toolInfo(t).secs * long)) * 360}deg`); }
   }
   boons(have: Partial<Record<Boon, number>>, shells: number): void { this.q['boons']!.innerHTML = this.chips(have, shells); }

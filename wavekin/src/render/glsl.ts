@@ -35,7 +35,7 @@ precision highp float; precision highp int; precision highp sampler2DArray; prec
 uniform float uTime; uniform vec3 uCam; uniform vec3 uSun; uniform vec3 uSunCol;
 uniform sampler2D uSkyA; uniform sampler2D uSkyB; uniform float uSkyMix; uniform float uDisc;
 uniform vec3 uAmbT; uniform vec3 uAmbB; uniform float uHazeD;
-uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uAbsorb;
+uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uAbsorb; uniform vec3 uVeil; uniform vec3 uBelow; // overhead, underneath, how fast colour goes; the far distance, and the glow off the bed
 uniform sampler2D uCaus; uniform float uCausK;
 uniform sampler2DShadow uShadow; uniform mat4 uShadowM; uniform float uShadowK;
 float sat(float x){ return clamp(x,0.,1.); }
@@ -49,7 +49,7 @@ vec3 skyTex(vec3 d,float lod){ vec2 u=skyUv(d); vec3 a=textureLod(uSkyA,u,lod).r
 vec3 haze(vec3 r){ return skyTex(normalize(vec3(r.x,.045,r.z)),4.5); }
 // ---- the water medium, solved analytically along the view ray against a flat waterline
 float underFrac(vec3 P){ float c=uCam.y,p=P.y; if(c<0.&&p<0.) return 1.; if(c>=0.&&p>=0.) return 0.; return c<0.? c/(c-p) : p/(p-c); }
-vec3 inscatter(vec3 r,float dep){ vec3 s=mix(uShallow,uDeep,1.-exp(-dep*.115)); s*=1.+.85*pow(max(dot(r,uSun),0.),3.)*exp(-dep*.06); return s*(1.+.35*r.y); }
+vec3 inscatter(vec3 r,float dep){ vec3 s=mix(uShallow,uDeep,sat(1.-exp(-dep*.115)-.45*r.y)); float lv=1.-abs(r.y+.04); s=mix(s,uVeil,.72*lv*lv*lv*lv); s+=uBelow*pow(sat(.10-r.y),1.4); s*=1.+.85*pow(max(dot(r,uSun),0.),3.)*exp(-dep*.06); return s*(1.+.35*r.y); }
 vec3 waterFog(vec3 c,vec3 r,float d,float dep){ d=d*d/(d+11.); vec3 T=exp(-uAbsorb*d*1.12); return c*T+inscatter(r,dep)*(1.-T); }
 vec3 airFog(vec3 c,vec3 r,float d){ float k=1.-exp(-pow(d*uHazeD,1.5)); return mix(c,haze(r),k); }
 vec3 medium(vec3 c,vec3 P){ vec3 V=P-uCam; float d=length(V); vec3 r=V/d; float u=underFrac(P),du=d*u,da=d-du; float dep=clamp(-(min(uCam.y,0.)+min(P.y,0.))*.5,0.,14.);

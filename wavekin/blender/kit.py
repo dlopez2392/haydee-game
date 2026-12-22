@@ -723,6 +723,10 @@ from perils import PERILS
 PERILS(asset, ice_paint, marble, column)
 
 
+from grand import GRAND
+GRAND(asset, stone_paint(ROCK_LO, ROCK_HI, MOSS), marble)
+
+
 # ------------------------------------------------------------------ pack
 def pack():
     blob, meta = bytearray(), {}

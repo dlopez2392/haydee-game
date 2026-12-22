@@ -14,6 +14,10 @@ Twenty levels in five chapters. Each takes under a minute and a quarter, **has a
 - **Three hearts.** A hit costs one. Hearts are rare and nothing else saves you.
 - **A goal.** Reach the light, bring babies home, fly through hoops, take sparks from a giant, or stay ahead of what is hunting you.
 - **Three stars** in every level, placed where it takes nerve to fetch them. Stars open the later chapters.
+- **Surge**: near misses, perfect dives, hoops and tricks fill it, up to three. A tap in the water spends one and smashes whatever is ahead. Some stars are set in crystal that only a surge will break.
+- **Forks**: a ridge splits the way in most levels. One side is calm; the other is dangerous and holds more.
+- **A finale** in every level, marked on the bar: rogue waves, falling columns, lava falls, grinding gates.
+- **After three losses** on a level it offers a shell that takes the first hit.
 - **One new danger at a time**, introduced on the level's card: nets, swinging anchors, lightning, sharks, stone ceilings, falling fire, electric arcs, tentacles, closing jaws.
 - **Two giants and three hunts**: the Great Serpent, the Kraken, and three levels in which something follows you.
 
@@ -54,6 +58,7 @@ Keyboard: up to jump or flutter, space or down to dive, left and right to steer,
 | Menu pictures, photographed with the game's own shaders | `blender/kit.py -- pictures`, then `tools/studio.cjs` writes `src/icons` |
 | The twenty levels, and the builder that lays them out | `src/core/levels.ts`, `src/core/stage.ts` |
 | Tunnels, nets, lightning, weather, the finish | `src/render/voyage.ts` |
+| Rogue waves, lava falls, the surge | `src/render/grand.ts`, `blender/grand.py` |
 | Pictures on the map, taken in the game | `node tools/postcards.cjs <address> src/levels` |
 | Tools, upgrades, companions, the Pearl Path | `src/core/meta.ts` |
 | Volumetric cloud skies, ray-marched ahead of time | `tools/skies.cpp` |

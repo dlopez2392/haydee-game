@@ -14,6 +14,12 @@ export interface Biome {
   sun: [number, number];
   sunCol: RGB; ambT: RGB; ambB: RGB; haze: number; shallow: RGB; deep: RGB; absorb: RGB; caus: number; disc: number;
   sand: string; sand2: string; foam: RGB; exposure: number; rock: RGB; glow: number;
+  /** Under water: the colour of the far distance, and what glows up from the bed. Filled in by WATER below. */
+  veil?: RGB; below?: RGB;
+  /** What falls across the lane, and what glides by in the distance. */
+  topple?: string; giant?: string;
+  /** How brightly the seabed is split with fire, 0 to 1. */
+  magma?: number;
   pillars: string[]; bar: string; arch: string; decor: Decor[]; far: Decor[];
 }
 const C = ['#ff4d8d', '#ff8a2b', '#ffd23f', '#b45cff', '#2fe0c8', '#ff5a4a', '#ff9fd0'];
@@ -68,7 +74,7 @@ export const LOOKS: Record<string, Biome> = Object.fromEntries([
   like('ember', { id: 'halls', name: 'The Sunken Halls', sky: 'ember', haze: 0.0040, sunCol: [2.5, 1.3, 0.7], ambT: [0.62, 0.42, 0.62], ambB: [0.70, 0.36, 0.26], shallow: [0.18, 0.34, 0.40], deep: [0.13, 0.06, 0.22], absorb: [0.040, 0.042, 0.034], caus: 1.5, exposure: 1.2, cave: { rock: '#c8a08e', vein: '#ffb347', vein2: '#ff5f3d', light: 0.62 }, fang: 'fang',
     decor: [{ m: 'column', n: 3.4, x: [7, 11], s: [0.62, 0.8], c: ['#ffffff', '#ffe0d0'] }, { m: 'fallen', n: 1.8, x: [1, 9], s: [0.6, 1.1], c: ['#ffffff', '#ffd9c4'], y: 0.5 }, { m: 'anemone', n: 5, x: [1, 10], s: [0.9, 1.7], c: ['#ffb03f', '#ff5f6f'], glow: 2.2 }, { m: 'boulder', n: 3, x: [2, 10], s: [0.7, 1.5], c: ['#e0b0a8'] }, { m: 'fan', n: 2, x: [5, 10], s: [1, 1.7], c: ['#ff3d6e', '#ffb03f'] }],
     far: [{ m: 'temple', n: 0.8, x: [24, 60], s: [0.9, 1.5], c: ['#ffffff'] }, { m: 'gate', n: 0.4, x: [34, 80], s: [0.9, 1.7], c: ['#ffffff'] }, { m: 'spire', n: 0.7, x: [80, 200], s: [0.8, 1.7], c: ['#ffd0c0'] }] }),
-  like('ember', { id: 'ash', name: 'Mount Cinder', sun: [5, 11], sunCol: [3.0, 1.05, 0.40], ambT: [0.44, 0.22, 0.34], ambB: [0.80, 0.22, 0.09], haze: 0.0062, shallow: [0.30, 0.17, 0.15], deep: [0.13, 0.03, 0.08], absorb: [0.026, 0.062, 0.070], sand: '#5a3a3a', sand2: '#20141c', foam: [1, 0.70, 0.52], caus: 2.0, exposure: 1.18, rock: [0.36, 0.26, 0.30], pillars: ['stack', 'stack2'], bar: 'log', arch: 'arch', air: 'ash', glow: 3, falls: 'cinder',
+  like('ember', { id: 'ash', name: 'Mount Cinder', sun: [5, 11], sunCol: [3.0, 1.05, 0.40], ambT: [0.30, 0.26, 0.54], ambB: [0.80, 0.22, 0.09], haze: 0.0062, shallow: [0.30, 0.17, 0.15], deep: [0.13, 0.03, 0.08], absorb: [0.026, 0.062, 0.070], sand: '#5a3a3a', sand2: '#20141c', foam: [1, 0.70, 0.52], caus: 2.0, exposure: 1.18, rock: [0.36, 0.26, 0.30], pillars: ['stack', 'stack2'], bar: 'log', arch: 'arch', air: 'ash', glow: 3, falls: 'cinder',
     decor: [{ m: 'cinder', n: 6, x: [1, 34], s: [0.35, 1.4], c: ['#ffffff'], glow: 1.1 }, { m: 'boulder', n: 10, x: [1, 38], s: [0.9, 3.2], c: ['#4a3a42', '#382a34'] }, { m: 'fan', n: 3, x: [4, 30], s: [1, 2.2], c: ['#ff3d2e', '#ff8a2b'] }, { m: 'anemone', n: 4, x: [1, 24], s: [0.9, 1.7], c: ['#ff7a2b', '#ffd23f'], glow: 1.6 }],
     far: [{ m: 'volcano', n: 0.42, x: [120, 210], s: [0.8, 1.35], c: ['#ffffff'] }, { m: 'spire', n: 2.4, x: [24, 150], s: [0.6, 1.8], c: ['#ffffff'] }, { m: 'stack', n: 1.6, x: [16, 46], s: [1, 2], c: ['#ffffff'] }] }),
   like('glow', { id: 'hollow', name: 'Crystal Hollow', sky: 'glow', sunCol: [0.75, 0.9, 1.5], ambT: [0.40, 0.34, 1.0], ambB: [0.34, 0.20, 0.72], shallow: [0.15, 0.20, 0.66], deep: [0.10, 0.02, 0.34], absorb: [0.046, 0.044, 0.016], exposure: 1.4, caus: 1.6, cave: { rock: '#5f4fa8', vein: '#29e6ff', vein2: '#ff4be0', light: 0.9 }, fang: 'icefang',
@@ -88,7 +94,35 @@ export const LOOKS: Record<string, Biome> = Object.fromEntries([
     far: [{ m: 'bigberg', n: 2, x: [28, 110], s: [0.8, 2], c: ['#d8fff4', '#e0e8ff'] }, { m: 'berg', n: 2.2, x: [14, 40], s: [1, 2], c: ['#ffffff'] }] }),
   like('frost', { id: 'breaking', name: 'Breaking Ice', sky: 'frost', bar: 'slab', far: [{ m: 'bigberg', n: 1.8, x: [30, 90], s: [0.7, 1.7], c: ['#ffffff'] }, { m: 'berg', n: 2.6, x: [14, 40], s: [1, 2.3], c: ['#ffffff'] }, { m: 'slab', n: 2, x: [10, 30], s: [0.9, 1.7], c: ['#ffffff'] }] }),
 ].map((b) => [b.id, b]));
+/** The same mountain with the lid off: night, ash, and the only light coming from underneath. */
+LOOKS['erupt'] = { ...LOOKS['ash']!, id: 'erupt', sky: 'ash', sunCol: [2.2, 0.80, 0.34], ambT: [0.14, 0.22, 0.46], ambB: [1.10, 0.32, 0.08], exposure: 0.98, glow: 4 };
 LOOKS['lagoon'] = lagoon; LOOKS['ember'] = { ...ember, far: [...ember.far, { m: 'temple', n: 0.6, x: [22, 52], s: [0.9, 1.4], c: ['#ffffff'] }] };
+/**
+ * Every sea holds at least three colours: overhead, straight ahead, and below. The far distance is never the
+ * same hue as the water above it, or the whole picture turns into one flat wash.
+ */
+const WATER: Record<string, Partial<Biome>> = {
+  lagoon: { veil: [0.02, 0.30, 0.78], below: [0.10, 0.14, 0.05], giant: 'whale' },
+  gold: { shallow: [0.10, 0.64, 0.52], veil: [0.46, 0.46, 0.24], below: [0.22, 0.12, 0.02], giant: 'manta' },
+  kelp: { shallow: [0.09, 0.46, 0.24], deep: [0.0, 0.12, 0.26], veil: [0.22, 0.33, 0.10], below: [0.0, 0.10, 0.12], giant: 'manta' },
+  dusk: { shallow: [0.20, 0.32, 0.74], veil: [0.62, 0.16, 0.38], below: [0.05, 0.0, 0.16], giant: 'whale' },
+  fog: { veil: [0.36, 0.46, 0.42], below: [0.02, 0.05, 0.08], topple: 'pile', giant: 'shark' },
+  wreck: { shallow: [0.05, 0.40, 0.46], deep: [0.02, 0.09, 0.20], absorb: [0.090, 0.036, 0.030], veil: [0.38, 0.40, 0.14], below: [0.03, 0.10, 0.03], topple: 'pile', giant: 'shark' },
+  storm: { shallow: [0.03, 0.34, 0.46], deep: [0.02, 0.05, 0.20], veil: [0.07, 0.17, 0.40], below: [0.0, 0.06, 0.05], giant: 'whale' },
+  ember: { shallow: [0.10, 0.40, 0.60], veil: [0.62, 0.24, 0.20], below: [0.16, 0.04, 0.10], giant: 'manta' },
+  halls: { shallow: [0.14, 0.32, 0.46], veil: [0.44, 0.22, 0.10], below: [0.16, 0.05, 0.02] },
+  ash: { shallow: [0.035, 0.24, 0.46], deep: [0.05, 0.04, 0.24], absorb: [0.042, 0.050, 0.036], veil: [0.34, 0.10, 0.22], below: [0.60, 0.15, 0.04], topple: 'stack', magma: 0.45 },
+  erupt: { shallow: [0.02, 0.12, 0.26], deep: [0.012, 0.03, 0.13], absorb: [0.026, 0.032, 0.022], veil: [0.06, 0.05, 0.20], below: [0.20, 0.05, 0.02], topple: 'stack', magma: 1 },
+  glow: { veil: [0.02, 0.27, 0.58], below: [0.18, 0.02, 0.26], giant: 'whale' },
+  hollow: { shallow: [0.13, 0.22, 0.72], veil: [0.40, 0.07, 0.50], below: [0.0, 0.14, 0.20] },
+  abyss: { veil: [0.0, 0.045, 0.13], below: [0.0, 0.05, 0.045], giant: 'whale' },
+  frost: { veil: [0.44, 0.40, 0.84], below: [0.08, 0.10, 0.20], topple: 'berg', giant: 'whale' },
+  icecave: { veil: [0.24, 0.66, 0.94], below: [0.10, 0.04, 0.22], topple: 'berg' },
+  white: { veil: [0.36, 0.48, 0.62], below: [0.04, 0.07, 0.12], topple: 'berg', giant: 'whale' },
+  aurora: { shallow: [0.05, 0.54, 0.36], deep: [0.07, 0.04, 0.32], veil: [0.30, 0.14, 0.62], below: [0.0, 0.12, 0.10], topple: 'berg', giant: 'whale' },
+  breaking: { shallow: [0.14, 0.60, 0.84], veil: [0.56, 0.36, 0.72], below: [0.10, 0.08, 0.22], topple: 'berg', giant: 'whale' },
+};
+for (const b of new Set([...BIOME_LIST, ...Object.values(LOOKS)])) Object.assign(b, WATER[b.id]);
 export function sunDir(b: Biome): THREE.Vector3 {
   const a = (b.sun[0] * Math.PI) / 180, e = (b.sun[1] * Math.PI) / 180;
   return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));

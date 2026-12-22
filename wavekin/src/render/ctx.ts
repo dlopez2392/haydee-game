@@ -8,7 +8,7 @@ export const U = {
   uTime: { value: 0 }, uCam: { value: v() }, uSun: { value: new THREE.Vector3(0.2, 0.6, -0.7).normalize() }, uSunCol: { value: v() },
   uSkyA: { value: null as THREE.Texture | null }, uSkyB: { value: null as THREE.Texture | null }, uSkyMix: { value: 0 }, uDisc: { value: 1 },
   uAmbT: { value: v() }, uAmbB: { value: v() }, uHazeD: { value: 0.005 },
-  uShallow: { value: v() }, uDeep: { value: v() }, uAbsorb: { value: v() },
+  uShallow: { value: v() }, uDeep: { value: v() }, uAbsorb: { value: v() }, uVeil: { value: v() }, uBelow: { value: v() }, uMagma: { value: 0 },
   uCaus: { value: null as THREE.Texture | null }, uCausK: { value: 2.2 },
   uShadow: { value: null as THREE.Texture | null }, uShadowM: { value: new THREE.Matrix4() }, uShadowK: { value: 1 },
   uSide: { value: 0 }, uSwell: { value: 1 }, uRush: { value: 0 }, uScene: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) },

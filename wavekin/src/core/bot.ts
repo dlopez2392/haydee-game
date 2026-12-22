@@ -3,11 +3,11 @@ import { DEEP, LANE, RADIUS, stepBody, UP } from './physics';
 import type { Run } from './run';
 
 /** How a bot plays. `delay` is reaction time, `slip` the chance per decision of doing something careless. */
-export interface Skill { delay: number; slip: number; greed: number; look: number; flair: number }
+export interface Skill { /** How often it thinks of the surge in time. */ nerve: number; delay: number; slip: number; greed: number; look: number; flair: number }
 export const SKILLS = {
-  novice: { delay: 0.34, slip: 0.2, greed: 0.7, look: 0.9, flair: 0.002 },
-  casual: { delay: 0.24, slip: 0.1, greed: 1, look: 1.15, flair: 0.01 },
-  expert: { delay: 0.08, slip: 0, greed: 1, look: 1.6, flair: 0.03 },
+  novice: { nerve: 0.02, delay: 0.34, slip: 0.2, greed: 0.7, look: 0.9, flair: 0.002 },
+  casual: { nerve: 0.1, delay: 0.24, slip: 0.1, greed: 1, look: 1.15, flair: 0.01 },
+  expert: { nerve: 0.6, delay: 0.08, slip: 0, greed: 1, look: 1.6, flair: 0.03 },
 } satisfies Record<string, Skill>;
 
 type Move = { wait: number; dive: number; hold: number; x: number };
@@ -18,7 +18,7 @@ const STROKES: Omit<Move, 'x'>[] = [{ wait: 0, dive: 0, hold: UP }, ...[0, 0.25]
 export class Bot {
   private queue: { at: number; y: number; x: number }[] = [];
   private nextThink = 0;
-  private pick: number | null = null;
+  private pick: number | null = null; private trapped = false;
   private o: Spot = { s: 0, x: 0, y: 0 };
   constructor(private run: Run, private skill: Skill, private rnd: () => number) {}
 
@@ -28,6 +28,10 @@ export class Bot {
     if (gate && gate.s - r.body.s < 60) this.pick ??= Math.floor(this.rnd() * 3); else this.pick = null;
     if (r.body.air && r.body.vy < 4 && this.rnd() < this.skill.flair) r.trick(this.rnd() < 0.35 ? 'up' : this.rnd() < 0.5 ? 'left' : 'right');
     if (r.bag.length && this.rnd() < 0.008) r.tap();
+    if (r.surge >= 1 && !r.bag.length && !r.body.air && r.surging <= 0 && r.level) { // a surge for the crystal, or when nothing else will do
+      const b = r.body, gem = r.course.items.find((i) => i.shell && !i.done && i.s > b.s + 3 && i.s < b.s + 15 && Math.hypot(i.x - b.x, i.y - b.y) < 2.6);
+      if (gem || (this.trapped && this.rnd() < this.skill.nerve)) { r.tap(); this.trapped = false; }
+    }
     if (r.body.ride > 0) { // on a manta: follow the pearls
       const p = r.course.items.find((i) => !i.done && (i.kind === 'pearl' || i.kind === 'ring') && i.y > 0.5 && i.s > r.body.s + 5);
       if (p) { r.targetX = p.x; r.reach(-5 + ((p.y - 1.7) / 5.7) * 5.9); } this.queue.length = 0; return;
@@ -46,7 +50,7 @@ export class Bot {
 
   private worth(i: Item): number {
     const want = this.run.level?.goal.kind;
-    switch (i.kind) { case 'pearl': return 1; case 'gate': return 0; case 'star': case 'chest': return this.run.level ? 9 : 12; case 'manta': return 14; case 'barrel': return 4; case 'orb': return 12; case 'kin': return want === 'rescue' ? 12 : 6; case 'ring': return want === 'hoops' ? 12 : 6; case 'whirl': return want === 'escape' ? 7 : 4; default: return 6; }
+    switch (i.kind) { case 'pearl': return 1; case 'gate': return 0; case 'star': case 'chest': return this.run.level ? 9 : 12; case 'manta': return 14; case 'barrel': return 4; case 'charge': return this.run.surge < 2 ? 8 : 2; case 'whale': return 0; case 'orb': return 12; case 'kin': return want === 'rescue' ? 12 : 6; case 'ring': return want === 'hoops' ? 12 : 6; case 'whirl': return want === 'escape' ? 7 : 4; default: return 6; }
   }
   private think(): Move {
     const r = this.run, dt = 1 / 30, o = this.o;
@@ -72,6 +76,6 @@ export class Bot {
       }
       if (v > top) { top = v; best = { ...m, x }; }
     }
-    return best;
+    this.trapped = top < -24; return best;
   }
 }

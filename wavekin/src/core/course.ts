@@ -7,6 +7,8 @@ export type Kind = 'pearl' | 'kin' | 'ring' | 'pillar' | 'mine' | 'jelly' | 'bar
   | 'star' | 'gate'
   | 'gift' | 'barrel' | 'chest' | 'manta' // things to use, open and ride
   | 'swing' | 'shark' | 'rock' | 'bolt' | 'arc' | 'net' | 'arm' | 'fang' // the Voyage's own dangers, most of them on the move
+  | 'topple' | 'press' | 'pour' | 'surf' | 'ridge' // the great ones: felled columns, closing gates, falls of fire, rogue waves, and the rock that splits the way
+  | 'charge' | 'whale' // fuel for a surge, and company
   | 'orb'; // what a duel is won with
 
 export interface Item {
@@ -26,11 +28,17 @@ export interface Item {
    * distance rather than to the clock means it is always in the same place when you get there, whatever your speed.
    */
   sway?: number; rate?: number;
+  /** A star prize shut in crystal: only a surge breaks it out. */
+  shell?: boolean;
 }
 
-export const HAZARDS: ReadonlySet<Kind> = new Set<Kind>(['pillar', 'mine', 'jelly', 'bar', 'swing', 'shark', 'rock', 'bolt', 'arc', 'net', 'arm', 'fang']);
+export const HAZARDS: ReadonlySet<Kind> = new Set<Kind>(['pillar', 'mine', 'jelly', 'bar', 'swing', 'shark', 'rock', 'bolt', 'arc', 'net', 'arm', 'fang', 'topple', 'press', 'pour', 'surf', 'ridge']);
 /** A net ends this high above the water; so does the reach of a tentacle. */
-export const NET_TOP = 4.4, ARM_TOP = 7.5, BOLT_DEPTH = -1.7;
+export const NET_TOP = 4.4, ARM_TOP = 7.5, BOLT_DEPTH = -1.7, SURF_DEPTH = -3;
+/** A felled thing starts to go this far ahead of you, and lies still from this close. */
+const FALL = 72, FELL = 20;
+/** How far over it leans, 0 to just short of flat. */
+export const lean = (ds: number): number => 1.47 * Math.max(0, Math.min(1, (FALL - ds) / (FALL - FELL))) ** 2.2;
 
 /** World themes, each this many metres long, in a loop. */
 export const BIOME_LENGTH = 620;
@@ -58,6 +66,9 @@ export function where(i: Item, t: number, at: number, o: Spot): Spot {
     case 'arc': o.y += i.sway! * Math.sin(i.phase + ds * i.rate!); break;
     case 'mine': if (i.sway) { const a = i.phase + ds * i.rate!; o.x += i.sway * Math.cos(a); o.y += i.sway * Math.sin(a); } break;
     case 'shark': o.s += Math.max(-60, ds) * 1.05; break; // it swims at you as fast as you swim at it
+    case 'topple': { const a = lean(ds); o.x = i.x - Math.sign(i.x) * i.half * Math.sin(a); o.y = i.half * Math.cos(a); break; } // where its tip is
+    case 'press': o.y += i.sway! * Math.sin(i.phase + ds * i.rate!); break;
+    case 'surf': o.s += Math.max(-60, ds) * 0.9; break;
     case 'rock': o.y += Math.max(-9, Math.min(46, ds)) * i.rate!; break;
   }
   return o;
@@ -74,6 +85,11 @@ export function room(i: Item, o: Spot, x: number, y: number, s: number): number 
     case 'net': return Math.hypot(Math.max(0, i.r - Math.hypot(dx, dy), y - NET_TOP), ds) - 0.15; // inside the hole, or over the top
     case 'bolt': return Math.hypot(dx, Math.max(0, BOLT_DEPTH - y), ds) - i.r;
     case 'fang': return Math.hypot(Math.max(0, dx - i.half), i.look < 0.5 ? Math.max(0, dy) : Math.max(0, -dy), ds) - i.r; // hangs from the roof, or stands on the bed
+    case 'topple': { const ax = o.x - i.x, ay = o.y, k = Math.max(0, Math.min(1, ((x - i.x) * ax + y * ay) / (ax * ax + ay * ay))); return Math.hypot(x - i.x - ax * k, y - ay * k, ds) - i.r; }
+    case 'press': return Math.hypot(Math.max(0, i.half - Math.abs(dy)), Math.max(0, Math.abs(ds) - i.r)); // two blocks with a gap that moves
+    case 'pour': return Math.hypot(Math.max(0, dx - i.half), Math.max(0, i.y - y), ds) - i.r; // it cools to nothing in the deep
+    case 'surf': return Math.hypot(Math.max(0, SURF_DEPTH - y, y - 10), ds) - i.r;
+    case 'ridge': return Math.hypot(dx, Math.max(0, y - 9), Math.max(0, Math.abs(ds) - i.half)) - i.r;
     default: return Math.hypot(dx, dy, ds) - i.r;
   }
 }

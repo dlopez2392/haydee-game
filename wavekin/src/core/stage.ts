@@ -5,7 +5,7 @@ import { FLOOR, LANE, newBody, OPEN, RADIUS, RIDE } from './physics';
 /** Under rock the swimmer stays below this. */
 export const ROOF = -1.9;
 export interface Cave { from: number; to: number }
-const TAU = Math.PI * 2, CALM: ReadonlySet<string> = new Set(['rest', 'in', 'out', 'gift', 'chest']);
+const TAU = Math.PI * 2, CALM: ReadonlySet<string> = new Set(['rest', 'in', 'out', 'gift', 'chest', 'finale', 'whale', 'surf', 'fork', '*fork', '*geode']);
 const fit = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
 /**
@@ -17,12 +17,22 @@ const fit = (v: number, a: number, b: number): number => Math.max(a, Math.min(b,
  *   in tunnel out    rock overhead
  *   gift chest    a tool, and treasure on the bed
  *   *high *low *wide *spin    a star prize, off the easy line
+ *   *geode    a star shut in crystal, with a charge on the way to it
+ *   fork *fork    the way splits: calm on one side, danger and reward on the other
+ *   topple cascade press pour surf swarm:N pack    the great dangers
+ *   whale    company
+ *   finale    from here on the level throws all it has
  */
 export class Stage extends Course {
   finish = 0;
   readonly caves: Cave[] = [];
   /** The three star prizes, in order. */
   prizes: number[] = [];
+  /** Where the last act begins. */
+  finale = 0;
+  /** The other way through each fork, and the one being laid now. */
+  readonly alt: Sample[] = [];
+  private side: Sample[] | null = null;
   private o: Spot = { s: 0, x: 0, y: 0 };
 
   constructor(readonly level: Level) {
@@ -38,6 +48,7 @@ export class Stage extends Course {
     }
     this.begin(); this.go(-0.6, 0.9); this.finish = this.ghost.s + 26; this.go(-0.6, 2.4);
     for (const c of this.caves) c.to ||= this.finish - 60;
+    this.finale ||= this.finish * 0.8;
     this.items.sort((a, b) => a.s - b.s); this.prizes = this.items.filter((i) => i.kind === 'star').map((i) => i.id);
   }
 
@@ -53,7 +64,7 @@ export class Stage extends Course {
     this.steer(spread); this.swim(1.5, () => true, (g) => g.y < -depth); this.swim(3, () => false, (g) => g.air); const n = this.path.length - this.mark;
     this.swim(3.5, () => false, (g) => !g.air); let top = this.path[this.mark + n]!; for (let k = this.mark + n; k < this.path.length; k++) if (this.path[k]!.y > top.y) top = this.path[k]!; return top;
   }
-  private near(s: number): Sample { let a = 0, b = this.path.length - 1; while (a < b) { const m = (a + b) >> 1; if (this.path[m]!.s < s) a = m + 1; else b = m; } return this.path[a]!; }
+  private near(s: number): Sample { const w = this.side ?? this.path; let a = 0, b = w.length - 1; while (a < b) { const m = (a + b) >> 1; if (w[m]!.s < s) a = m + 1; else b = m; } return w[a]!; }
 
   // ---- laying things down
   private line(a: number, b: number, n: number): void { const q = this.seg(a, b); for (let k = 0; k < n; k++) { const p = q[Math.floor(((k + 0.5) / n) * q.length)]; if (p) this.add('pearl', p.s, p.x, p.y, 1.25); } }
@@ -61,10 +72,11 @@ export class Stage extends Course {
   private fits(i: Item, slack = 0): boolean {
     const m = RADIUS + 1.65 - 1.15 * this.level.tight + slack + (i.sway ? 0 : i.amp);
     for (let k = this.path.length - 1; k >= 0; k--) { const p = this.path[k]!; if (p.s < i.s - 15) break; if (p.s > i.s + 15) continue; if (room(i, where(i, 0, p.s, this.o), p.x, p.y, p.s) < m) return false; }
+    for (const p of this.alt) if (Math.abs(p.s - i.s) < 15 && room(i, where(i, 0, p.s, this.o), p.x, p.y, p.s) < m) return false;
     for (const q of this.items) {
       if (q === i || Math.abs(q.s - i.s) > 7) continue;
-      if (q.kind === 'star' || q.kind === 'kin' || q.kind === 'orb' || q.kind === 'bell' || q.kind === 'geyser' || q.kind === 'manta') { if (room(i, where(i, 0, q.s, this.o), q.x, q.y, q.s) < RADIUS + 0.7) return false; }
-      else if (HAZARDS.has(q.kind) && Math.abs(q.s - i.s) < 5 && Math.abs(q.x - i.x) < 3.2 && q.kind !== 'bolt') return false;
+      if (q.kind === 'star' || q.kind === 'kin' || q.kind === 'orb' || q.kind === 'bell' || q.kind === 'geyser' || q.kind === 'manta' || q.kind === 'charge') { if (room(i, where(i, 0, q.s, this.o), q.x, q.y, q.s) < RADIUS + 0.7) return false; }
+      else if (HAZARDS.has(q.kind) && Math.abs(q.s - i.s) < 5 && Math.abs(q.x - i.x) < 3.2 && q.kind !== 'bolt' && q.kind !== 'ridge' && !(q.kind === i.kind && i.kind === 'topple')) return false;
     }
     return true;
   }
@@ -88,6 +100,8 @@ export class Stage extends Course {
         case 'rock': { const q = this.near(p.s - R.range(8, 15)); ok = this.try('rock', p.s, q.x + R.range(-1.4, 1.4), p.y + R.range(-2, 2), cave ? 1.15 : 1.45, { rate: cave ? 0.2 : 0.82 }); break; }
         case 'bolt': ok = !cave && this.try('bolt', p.s, fit(p.x + side * (p.y < -3.4 ? R.range(0, 1.6) : R.range(3, 6)), -LANE, LANE), 0, 1.5); break;
         case 'fang': { if (!cave) { ok = this.danger('mine', s, 1); break; } const hang = p.y < -5.6 ? true : p.y > -4.2 ? false : R.chance(0.5); ok = this.try('fang', p.s, p.x + R.range(-1.6, 1.6), fit(p.y + (hang ? 1 : -1) * R.range(1.7, 2.6), FLOOR + 0.6, -2.4), 0.45, { half: R.range(1, 1.9), look: hang ? R.next() * 0.49 : 0.51 + R.next() * 0.48 }); break; }
+        case 'topple': ok = !cave && this.try('topple', p.s, side * (LANE + 2.4), 0, 1.2, { half: R.range(9.5, 14.6) }); break;
+        case 'pour': { const half = R.range(2.4, 5); ok = !cave && this.try('pour', p.s, p.y < -6.4 ? p.x + R.range(-2, 2) : p.x + side * (half + R.range(1.8, 4.5)), -4.4, 0.6, { half }); break; }
         default: return false;
       }
       if (ok) return true;
@@ -114,6 +128,18 @@ export class Stage extends Course {
       this.add('star', p.s, x, y, 1.5); return;
     }
     this.add('star', p.s, p.x, p.y, 1.5);
+  }
+
+  /** The ghost swims a stretch twice, once down each side of a ridge. Dangers go down the side with the reward. */
+  private fork(star: boolean): void {
+    const R = this.rng, k = R.chance(0.5) ? 1 : -1, v = this.level.pace; this.tx = 0; this.go(-2.4, 0.9);
+    const from = this.path.length, g0 = { ...this.ghost }, s0 = g0.s, down = (side: number, ys: number[]): void => { this.tx = side * 3.8; for (const y of ys) { this.go(y, 0.86); this.tx = side * R.range(3, 5); } };
+    down(k, [-R.range(4, 6), -R.range(1.4, 2.6), -R.range(5.5, 7.5)]); const w = this.path.splice(from); this.ghost = g0; down(-k, [-R.range(2, 4), -R.range(2, 4), -R.range(2, 4)]);
+    for (let s = s0 + v * 0.62 + 4; s < s0 + v * 2.35; s += 8) this.add('ridge', s, 0, 0, 0.85, { half: 4 });
+    const at = (f: number): Sample => w[Math.floor(f * (w.length - 1))]!, pearl = (p: Sample): void => { this.add('pearl', p.s, p.x, p.y, 1.25); };
+    for (let n = 0; n < 9; n++) pearl(at(0.2 + n * 0.062)); this.line(0.35, 0.7, 2);
+    if (star) this.prize(at(0.8)); else this.add(R.chance(0.6) ? 'charge' : 'gift', at(0.8).s, at(0.8).x, at(0.8).y, 1.7);
+    this.alt.push(...w); this.side = w; const mix = this.level.mix.filter((m) => m !== 'swing' && m !== 'bar'); for (const f of [0.36, 0.52, 0.66, 0.9]) this.danger(f < 0.6 && mix.length ? R.pick(mix) : 'mine', at(f).s, 40); this.side = null;
   }
 
   // ---- the words
@@ -170,6 +196,20 @@ export class Stage extends Course {
       case 'chest': { this.steer(0.8); this.go(-R.range(2, 4), 1.2); const p = this.at(0.6), x = fit(p.x + 1.5 * (p.x > 0 ? -1 : 1), 1 - LANE, LANE - 1); this.add('chest', p.s, x, FLOOR + 1.1, 2.1); for (let k = 1; k < 4; k++) this.add('pearl', p.s - k * 3, x, FLOOR + 1.3 + k * k * 0.5, 1.25); break; }
       case 'gift': { this.steer(0.8); this.go(-R.range(1, 5), 1.1); const p = this.at(0.8); this.add('gift', p.s, fit(p.x + R.range(-1.6, 1.6), 1 - LANE, LANE - 1), p.y, 1.7); break; }
       case '*wide': { this.steer(0.9); this.go(this.roofAt(g.s) < 0 ? -5 : -0.8, 1.2); const p = this.at(0.7), far = p.x > 0 ? -4.4 : 4.4; this.try('pillar', p.s, p.x + far * 0.52, 0, 1.3, {}, -0.2); this.prize({ ...p, x: p.x + far }, 0.8, -0.6); break; }
+      case 'fork': case '*fork': this.fork(w === '*fork'); break;
+      case '*geode': { this.steer(0.8); this.go(-R.range(2.5, 6), 0.9); this.add('charge', g.s, g.x, g.y, 1.7); this.steer(0.5); this.go(this.roofAt(g.s) < 0 ? -4.6 : -R.range(3, 5.5), 1.35); this.add('star', g.s, g.x, g.y, 1.9, { shell: true }); this.go(-3, 0.5); break; }
+      case 'topple': for (let k = 0; k < 2; k++) { this.steer(0.8); this.go(-R.range(3, 6.5), 0.95); } all('topple', 2); this.line(0.3, 0.9, 4); break;
+      case 'cascade': { for (let k = 0; k < 6; k++) { this.steer(0.8); this.go(k % 2 ? -R.range(5.5, 7.5) : -R.range(3, 3.8), 0.66); } let side = 1; for (const s of spots(6, 0.12, 1)) { const p = this.near(s); side = -side; for (const half of [14, 12, 10]) if (this.try('topple', p.s, side * (LANE + 2.4), 0, 1.2, { half })) break; } this.line(0.1, 0.95, 7); break; }
+      case 'press': { // two great blocks and the gap between them, on the move
+        this.steer(0.7); const y = -R.range(3.6, 7.4), sway = 2.5, a = Math.asin(fit((y + 5.4) / sway, -1, 1)); this.go(y, 1.12); const p = { ...g }; this.go(y, 0.36); this.line(0.3, 0.7, 3);
+        this.add('press', p.s, 0, p.y - sway * Math.sin(a), 1.1, { half: 2.75 - 0.75 * this.level.tight, sway, rate: ((R.chance(0.5) ? 1 : -1) * TAU) / R.range(44, 60), phase: a }); break;
+      }
+      case 'pour': for (let k = 0; k < 2; k++) { this.steer(0.9); this.go(R.chance(0.5) ? -7.2 : -R.range(1, 4), 1); } for (const s of spots(3, 0.3, 1)) this.danger('pour', s, 50); this.line(0.4, 0.9, 4); break;
+      case 'surf': { this.steer(0.7); this.go(-0.6, 0.75); this.line(0.2, 0.9, 3); this.begin(); this.go(-7, 1.1); this.add('surf', g.s, 0, 0, 1.2); this.go(-6.4, 0.42); this.line(0.4, 0.8, 2); break; }
+      case 'swarm': for (let k = 0; k < 3; k++) { this.steer(0.85); this.go(-R.range(1.5, 7.5), 0.85); } all('jelly', n * 2); this.line(0.15, 0.95, 5); break;
+      case 'pack': for (let k = 0; k < 4; k++) { this.steer(0.95); this.go(k % 2 ? -R.range(1, 3) : -R.range(5, 7), 0.72); } all('shark', 7); this.line(0.7, 0.97, 3); break;
+      case 'whale': this.hop(n, 0.4); this.line(0.45, 0.95, 6); this.add('whale', this.at(0.7).s, 0, 0, 1); break;
+      case 'finale': this.go(-1.2, 0.5); this.finale = g.s; this.go(-1.2, 0.9); break;
       default: throw new Error(`no such beat: ${w}`);
     }
   }

@@ -29,6 +29,7 @@ export type GameEvent =
   | { type: 'rush' } | { type: 'rushEnd' }
   | { type: 'biome'; index: number }
   | { type: 'prize' | 'orb'; x: number; y: number; s: number; got: number } | { type: 'strike'; n: number }
+  | { type: 'surge'; x: number; y: number; s: number } | { type: 'charge'; x: number; y: number; s: number; n: number } | { type: 'full'; n: number } | { type: 'clink'; x: number; y: number; s: number } | { type: 'finale' }
   | { type: 'goal' } | { type: 'won' } | { type: 'lost'; why: Lost }
   | { type: 'over' };
 
@@ -40,6 +41,9 @@ export const RUSH_TIME = 5;
 export const HEARTS = 3;
 /** How far back a chaser starts, and the furthest it ever falls behind. */
 export const LEAD = 26, FAR = 38;
+/** A surge: how many can be held, how long one lasts, and what daring is worth. */
+export const SURGES = 3, SURGE_TIME = 0.6;
+const DARE = { near: 0.34, perfect: 0.34, trick: 0.09, ring: 0.12 };
 const EARLY = 0.3, LATE = 0.16; // perfect-dive window around the moment you touch the water
 
 export interface Stats { pearls: number; rings: number; near: number; perfect: number; bestStreak: number; rescued: number; rushes: number; peak: number; maxPod: number; smashed: number; tricks: number; bonds: number; boons: number; barrels: number; chests: number; rides: number; tools: number }
@@ -87,6 +91,10 @@ export class Run {
   /** Star prizes taken (by their order in the level), and sparks. */
   prizes: number[] = [];
   orbs = 0;
+  /** Surges in hand (the fraction is the next one filling), seconds left of the one running, and what it has broken. */
+  surge = 1; surging = 0; private broke = 0;
+  /** The last act has begun. */
+  finale = false;
   /** How far behind the chaser is. */
   gap = LEAD;
   won = false;
@@ -137,19 +145,29 @@ export class Run {
     if (this.over || this.time - this.jumpAt < 0.3) return false;
     this.jumpAt = this.time; b.vy = Math.max(b.vy, JUMP_V); this.reach(UP); this.events.push({ type: 'jump', x: b.x, y: b.y, s: b.s }); return true;
   }
-  /** A tap uses what you are carrying; empty-handed in the air, it rolls. */
-  tap(): void { if (this.bag.length) this.use(); else this.roll(); }
+  /** A tap uses what you are carrying. Empty-handed it surges from the water, and rolls in the air. */
+  tap(): void { if (this.bag.length) this.use(); else if (this.body.air || !this.dashes()) this.roll(); }
+  /** Spends a surge: a short burst that breaks whatever it meets. */
+  private dashes(): boolean {
+    if (!this.level || this.over || this.surge < 1 || this.surging > 0 || this.body.ride > 0) return false; const b = this.body;
+    this.surge--; this.surging = SURGE_TIME; this.broke = 0; this.events.push({ type: 'surge', x: b.x, y: b.y, s: b.s }); return true;
+  }
+  /** Daring fills the next surge. */
+  private dare(n: number): void {
+    if (!this.level || this.surge >= SURGES) return; const had = Math.floor(this.surge + 1e-6); this.surge = Math.min(SURGES, this.surge + n);
+    if (Math.floor(this.surge + 1e-6) > had) { this.surge = Math.min(SURGES, Math.max(this.surge, had + 1)); this.events.push({ type: 'full', n: had + 1 }); }
+  }
   use(): void {
     const id = this.bag.shift(); if (!id || this.over) return; const b = this.body, long = 1 + 0.12 * this.rank('tools') + (this.perks.mate === 'octo' ? 0.4 : 0);
     this.stats.tools++; this.score += 50 * this.mult;
-    if (id === 'storm') { for (const i of this.course.items) if (!i.done && HAZARDS.has(i.kind) && i.s > b.s && i.s < b.s + (this.level ? 45 : 80)) { this.smash(i); this.earn(2); } } else this.on[id] = toolInfo(id).secs * long;
+    if (id === 'storm') { for (const i of this.course.items) if (i.shell && i.s > b.s && i.s < b.s + 45) i.shell = false; else if (!i.done && HAZARDS.has(i.kind) && i.s > b.s && i.s < b.s + (this.level ? 45 : 80)) { this.smash(i); this.earn(2); } } else this.on[id] = toolInfo(id).secs * long;
     this.events.push({ type: 'use', tool: id, x: b.x, y: b.y, s: b.s });
   }
   /** Takes a tool. With full pockets the oldest one goes off at once, so nothing is wasted. */
   private take(t: Tool): void { if (this.bag.length >= this.perks.slots) this.use(); this.bag.push(t); }
   private earn(n: number): void { this.stats.pearls += n; this.score += 5 * n * this.mult; }
   /** Nothing in the way can hurt: it shatters instead. */
-  get mighty(): boolean { return this.rush > 0 || this.comet || this.on.dash > 0 || this.body.ride > 0; }
+  get mighty(): boolean { return this.rush > 0 || this.comet || this.on.dash > 0 || this.surging > 0 || this.body.ride > 0; }
   roll(): boolean { return this.trick(this.body.vx > 0.5 || (this.body.vx > -0.5 && this.stats.tricks % 2 === 0) ? 'right' : 'left'); }
 
   rank(u: Upgrade): number { return this.perks.levels[u] ?? 0; }
@@ -167,7 +185,7 @@ export class Run {
     if (this.over || !b.air || b.airTime < 0.06 || this.time - this.trickAt < 0.34 || b.ride > 0 || (kind === 'up' && this.flutters >= (this.perks.mate === 'raylet' ? 2 : 1))) return false;
     this.trickAt = this.time; this.tricks++; this.stats.tricks++;
     if (kind === 'up') { this.flutters++; b.vy = Math.max(b.vy + 3, 8.5); }
-    this.score += 20 * Math.min(4, this.tricks) * this.mult; this.fill(0.015);
+    this.score += 20 * Math.min(4, this.tricks) * this.mult; this.fill(0.015); this.dare(DARE.trick);
     this.events.push({ type: 'trick', kind, n: this.tricks });
     return true;
   }
@@ -180,7 +198,7 @@ export class Run {
     this.body.boost = Math.min(15, this.body.boost + 7);
     this.body.vy -= 3;
     this.score += (60 * Math.min(5, this.streak) + 50 * Math.min(6, this.tricks)) * this.mult;
-    this.fill(0.13 + 0.03 * Math.min(4, this.tricks));
+    this.dare(DARE.perfect); this.fill(0.13 + 0.03 * Math.min(4, this.tricks));
     this.events.push({ type: 'perfect', streak: this.streak, tricks: this.tricks });
     this.tricks = 0;
     const razor = this.has('razor') + (this.perks.mate === 'drake' ? 1 : 0), b = this.body;
@@ -190,9 +208,12 @@ export class Run {
   private at(i: Item): Spot { return where(i, this.time, this.body.s, { s: 0, x: 0, y: 0 }); }
   private smash(i: Item): void {
     i.done = true; this.stats.smashed++; this.score += 80 * this.mult;
+    if (this.surging > 0) { this.earn(3); this.surging = Math.max(this.surging, 0.22); if (i.kind === 'arm' && this.level?.boss === 'kraken') this.spark(i); if (++this.broke === 1) this.body.boost += 2; }
     this.events.push({ type: 'smash', ...this.at(i), item: i });
   }
 
+  /** A spark of the beast's own light. */
+  private spark(i: Item): void { this.orbs++; this.events.push({ type: 'orb', x: i.x, y: Math.min(0, this.body.y), s: i.s, got: this.orbs }); if (this.level?.boss === 'kraken' && this.orbs % 3 === 0) this.events.push({ type: 'strike', n: this.orbs / 3 }); }
   private fill(n: number): void {
     if (this.level || this.rush > 0) return; 
     this.flow = Math.min(1, this.flow + (n >= 1 ? 1 : n / (1 + 0.16 * Math.min(8, this.stats.rushes)))); // each rush takes a little more earning
@@ -211,6 +232,8 @@ export class Run {
     const from = b.s;
     const vy = b.vy, riding = b.ride > 0;
     for (const k of ['dash', 'magnet', 'bubble'] as const) if (this.on[k] > 0 && (this.on[k] -= dt) <= 0) { this.on[k] = 0; if (k === 'dash') this.safe = Math.max(this.safe, 0.7); this.events.push({ type: 'spent' }); }
+    if (this.surging > 0) { b.boost = Math.max(b.boost, 19); if ((this.surging -= dt) <= 0) { this.surging = 0; b.boost = Math.min(b.boost, 9); this.safe = Math.max(this.safe, 0.3); } }
+    if (this.stage && !this.finale && b.s > this.stage.finale) { this.finale = true; this.events.push({ type: 'finale' }); }
     if (this.on.dash > 0) b.boost = Math.max(b.boost, 17);
     b.roof = this.course.roofAt(b.s); if (this.level?.wind) b.push = this.gust(b.s) * this.level.wind;
     const crossed = stepBody(b, this.aim, this.targetX, dt, this.rush > 0, this.reflex);
@@ -306,20 +329,24 @@ export class Run {
           i.done = true;
           if (Math.hypot(dx, dy) < i.r + 0.25) {
             this.stats.rings++; b.boost = Math.min(15, b.boost + 5);
-            this.score += 40 * this.mult; this.fill(0.11);
+            this.score += 40 * this.mult; this.fill(0.11); this.dare(DARE.ring);
             this.events.push({ type: 'ring', x: i.x, y: i.y, s: i.s });
           }
         }
       } else if (i.kind === 'star') {
+        if (i.shell && Math.abs(ds) < 2.6 && Math.hypot(dx, dy) < i.r + 0.9) { if (this.mighty) { i.shell = false; this.events.push({ type: 'smash', x: i.x, y: i.y, s: i.s, item: i }); } else if (from < i.s && b.s >= i.s) { i.done = true; this.events.push({ type: 'clink', x: i.x, y: i.y, s: i.s }); } else continue; }
+        if (i.shell) continue;
         if (Math.hypot(dx, dy, ds) < (this.level ? 2.4 : 5)) { const k = Math.min(1, dt * 5); i.x -= dx * k; i.y -= dy * k; }
         if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r && this.level) { i.done = true; this.prizes.push(this.stage!.prizes.indexOf(i.id)); this.events.push({ type: 'prize', x: i.x, y: i.y, s: i.s, got: this.prizes.length }); }
         else if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) { i.done = true; this.stars++; this.score += 200 * this.mult; this.fill(0.06); this.events.push({ type: 'star', x: i.x, y: i.y, s: i.s, got: this.stars }); }
       } else if (i.kind === 'orb') {
         if (Math.hypot(dx, dy, ds) < 3.4) { const k = Math.min(1, dt * 6); i.x -= dx * k; i.y -= dy * k; }
         if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) {
-          i.done = true; this.orbs++; this.events.push({ type: 'orb', x: i.x, y: i.y, s: i.s, got: this.orbs });
-          if (this.level?.boss === 'kraken' && this.orbs % 3 === 0) this.events.push({ type: 'strike', n: this.orbs / 3 });
+          i.done = true; this.spark(i);
         }
+      } else if (i.kind === 'charge') {
+        if (Math.hypot(dx, dy, ds) < 4) { const k = Math.min(1, dt * 6); i.x -= dx * k; i.y -= dy * k; }
+        if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) { i.done = true; this.dare(1); this.events.push({ type: 'charge', x: i.x, y: i.y, s: i.s, n: Math.floor(this.surge) }); }
       } else if (i.kind === 'whirl') {
         if (from < i.s && b.s >= i.s) {
           i.done = true;
@@ -363,8 +390,8 @@ export class Run {
         } else if (from < i.s && b.s >= i.s) {
           const side = room(i, o, b.x, b.y, o.s) - RADIUS;
           i.done = true;
-          if (side < 1.15 && this.safe <= 0 && !this.mighty) {
-            const n = 1 + 2 * this.has('nerve'); this.stats.near++; this.score += 30 * n * this.mult; this.fill(0.05 * (1 + this.has('nerve')));
+          if (side < 1.15 && this.safe <= 0 && !this.mighty && i.kind !== 'ridge') {
+            const n = 1 + 2 * this.has('nerve'); this.stats.near++; this.score += 30 * n * this.mult; this.fill(0.05 * (1 + this.has('nerve'))); this.dare(DARE.near);
             this.events.push({ type: 'near', x: i.x, y, s: i.s });
           }
         }

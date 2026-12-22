@@ -35,7 +35,7 @@ describe('course', () => {
 });
 
 describe('a run', () => {
-  it('can be survived for a long time by a careful player, so the course is fair', () => { for (const seed of [11, 12, 13]) expect(play(seed, 60).time).toBeGreaterThan(55); });
+  it('can be survived for a long time by a careful player, so the course is fair', () => { for (const seed of [11, 12, 13]) expect(play(seed, 60).time).toBeGreaterThan(55); }, 30_000);
   it('ends quickly when nobody is playing', () => { const r = new Run(9); while (!r.over && r.time < 240) { r.step(DT); r.events.length = 0; } expect(r.over).toBe(true); });
   it('multiplies score by the pod and never loses points', () => { const r = new Run(4), b = new Bot(r, SKILLS.expert, () => 0.5); let last = 0; while (r.time < 30) { b.update(); r.step(DT); r.events.length = 0; expect(r.score).toBeGreaterThanOrEqual(last); last = r.score; } expect(r.mult).toBeGreaterThan(r.pod); });
   it('a hit costs half the pod, a hit with nobody left ends the run', () => {

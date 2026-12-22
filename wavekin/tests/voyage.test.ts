@@ -35,6 +35,26 @@ describe('the Voyage', () => {
   it('nets can be leapt over', () => { expect(NET_TOP).toBeLessThan(5); });
 });
 
+describe('surging, forks and finales', () => {
+  const idle = (l = LEVELS[0]!): Run => { const r = Run.voyage(l); r.course.items.length = 0; r.body.y = -5; return r; };
+  const put = (r: Run, o: object): void => { r.course.items.push({ id: 9e6 + r.course.items.length, kind: 'pillar', x: r.body.x, y: r.body.y, s: r.body.s + 8, r: 1.4, half: 1.4, amp: 0, rate: 0, phase: 0, look: 0, done: false, ...o } as never); };
+  const go = (r: Run, t: number): string[] => { const seen: string[] = []; for (let i = 0; i < t * 60; i++) { r.step(DT); seen.push(...r.events.map((e) => e.type)); r.events.length = 0; } return seen; };
+  it('a tap in the water spends a surge and breaks what is ahead; without one it hurts', () => {
+    const r = idle(); expect(Math.floor(r.surge)).toBe(1); put(r, {}); r.tap(); expect(go(r, 0.8)).toContain('smash'); expect(r.hearts).toBe(HEARTS); expect(r.surge).toBeLessThan(1);
+    const q = idle(); q.surge = 0; put(q, {}); q.tap(); expect(q.surging).toBe(0); go(q, 0.8); expect(q.hearts).toBe(HEARTS - 1);
+  });
+  it('never holds more than three, and a bolt gives a whole one', () => { const r = idle(); r.surge = 0.5; put(r, { kind: 'charge', r: 1.6 }); expect(go(r, 0.8)).toContain('charge'); expect(Math.floor(r.surge)).toBe(1); for (let i = 0; i < 6; i++) { put(r, { kind: 'charge', r: 1.6, x: r.body.x, y: r.body.y }); go(r, 0.7); } expect(r.surge).toBeLessThanOrEqual(3); });
+  it('a star in crystal only opens to a surge', () => {
+    const at = (surge: boolean): Run => { const r = idle(); r.surge = surge ? 1 : 0; put(r, { kind: 'star', shell: true, look: 0, r: 1.6 }); if (surge) r.tap(); go(r, 0.9); return r; };
+    expect(at(true).prizes.length).toBe(1); expect(at(false).prizes.length).toBe(0);
+  });
+  it('is not part of Endless', () => { const r = new Run(1); r.body.y = -5; r.tap(); expect(r.surging).toBe(0); });
+  it('every level has a named finale in its last half, and most ask you to choose a way', () => {
+    for (const l of LEVELS) { const s = new Stage(l); expect(l.end.name, l.name).not.toBe(''); expect(s.finale / s.finish, l.name).toBeGreaterThan(0.5); expect(s.finale / s.finish, l.name).toBeLessThan(0.85); }
+    expect(LEVELS.filter((l) => new Stage(l).items.some((i) => i.kind === 'ridge')).length).toBeGreaterThanOrEqual(14);
+  });
+});
+
 describe('the map', async () => {
   const S = await import('../src/save');
   it('opens one level at a time, and a chapter when there are stars enough', () => {

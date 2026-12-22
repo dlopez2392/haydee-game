@@ -80,13 +80,17 @@ export class Ocean {
       vertex: /* glsl */ `out vec3 vP; ${SEABED}
         void main(){ vec3 p=(modelMatrix*vec4(position,1.)).xyz; p.y=seabed(p.xz); vP=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
       uniforms: { uSand: { value: new THREE.Vector3(1, 0.85, 0.6) }, uSand2: { value: new THREE.Vector3(0.5, 0.4, 0.4) } },
-      fragment: /* glsl */ `in vec3 vP; uniform vec3 uSand; uniform vec3 uSand2; uniform sampler2D uWater; ${SEABED}
+      fragment: /* glsl */ `in vec3 vP; uniform vec3 uSand; uniform vec3 uSand2; uniform sampler2D uWater; uniform float uMagma; ${SEABED}
         void main(){ vec2 p=vP.xz; float e=.35; float h=vP.y; vec2 g=vec2(seabed(p+vec2(e,0.))-h,seabed(p+vec2(0.,e))-h)/e;
           vec4 a=texture(uWater,p*.021), b=texture(uWater,p*.09), c=texture(uWater,p*.31);
           float rip=sin(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4); float dst=distance(vP,uCam); float fr=exp(-dst*.035);
           vec3 N=normalize(vec3(-g.x-(b.r-.5)*.5,1.,-g.y-(b.g-.5)*.5-cos(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4)*.26*fr));
           float patchy=smoothstep(.50,.68,a.g*.6+b.r*.4); vec3 alb=mix(uSand,uSand2,patchy*.8); alb*=.84+.16*rip*fr+.20*(c.b-.3)*fr; alb=mix(alb,uSand2*.7,smoothstep(-11.5,-8.,h)*.6);
-          Surf s; s.alb=alb; s.N=N; s.ao=1.-.35*patchy; s.gloss=12.; s.spec=.04; s.thin=0.; s.metal=0.; s.glow=vec3(0.); put(shade(s,vP),vP); }`,
+          Surf s; s.alb=alb; s.N=N; s.ao=1.-.35*patchy; s.gloss=12.; s.spec=.04; s.thin=0.; s.metal=0.; s.glow=vec3(0.);
+          if(uMagma>.001){ vec2 w=p+(b.xy-.5)*1.7+(c.xy-.5)*.45; vec4 k=textureLod(uWater,w*.010+.21,3.2), m=textureLod(uWater,w*.021+.57,2.6); float r=min(abs(k.r-.5)*1.1,abs(m.g-.5)*1.5+.012); // the seabed split along lines of fire
+            float wide=.018+.030*smoothstep(.35,.7,a.b); float core=smoothstep(wide,wide*.25,r), halo=exp(-r*17.); float beat=.75+.25*sin(uTime*1.6+a.g*14.); s.alb*=mix(1.,.35,sat(halo*1.3)*uMagma);
+            s.glow=(vec3(3.6,.95,.10)*core+vec3(2.2,1.7,.5)*core*core*smoothstep(.45,.65,c.b)+vec3(.95,.16,.02)*halo*.75)*beat*uMagma*1.35; }
+          put(shade(s,vP),vP); }`,
     }));
 
     const dome = new THREE.BufferGeometry();

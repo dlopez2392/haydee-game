@@ -97,6 +97,22 @@ export class Sound {
   goal(): void { const { T, ch } = this.chord(), t = this.now(); [ch[0]!, ch[1]!, ch[2]!, ch[0]! + 12].forEach((n, i) => this.tone(midi(T.root + 12 + n), t + i * 0.09, 0.7, 0.15, 'triangle', this.sfx, { wet: 0.7 })); }
   won(): void { const { T } = this.chord(), t = this.now(); [[0, 0], [4, 0.13], [7, 0.26], [12, 0.39], [7, 0.58], [12, 0.71], [16, 0.84]].forEach(([n, d]) => { for (const o of [0, 12]) this.tone(midi(T.root + 12 + n! + o), t + d!, o ? 0.5 : 0.8, o ? 0.06 : 0.16, 'triangle', this.sfx, { wet: 0.7 }); }); for (let i = 0; i < 5; i++) this.hiss(t + 0.3 + i * 0.35, 0.8, 0.22, 1200 + i * 500, 6000, 0.6); }
   thunder(k = 1): void { const t = this.now() + 0.05; this.hiss(t, 1.8, 0.4 * k, 900, 70, 0.4); this.tone(62, t, 1.3, 0.35 * k, 'sine', this.sfx, { to: 30 }); }
+  /** A surge: a sharp intake, then the thump of water being shoved aside. */
+  surge(): void { const t = this.now(); this.hiss(t, 0.55, 0.5, 500, 7500, 0.8); this.tone(120, t, 0.45, 0.45, 'sawtooth', this.sfx, { to: 520, lp: 1700 }); this.tone(64, t, 0.35, 0.6, 'sine', this.sfx, { to: 36 }); }
+  /** One more surge in hand. */
+  full(n: number): void { const { T } = this.chord(), t = this.now(); [0, 7].forEach((k, i) => this.tone(midi(T.root + 19 + T.scale[Math.min(4, n)]! + k), t + i * 0.06, 0.4, 0.12, 'triangle', this.sfx, { wet: 0.5 })); }
+  clink(): void { const t = this.now(); for (const [f, d] of [[2637, 0], [3951, 0.03], [3136, 0.07]] as const) this.tone(f, t + d, 0.35, 0.10, 'sine', this.sfx, { wet: 0.7 }); }
+  /** The last act: a drum, a breath, and the ground giving way. */
+  finale(): void { const { T, ch } = this.chord(), t = this.now(); for (const d of [0, 0.22, 0.44]) this.tone(72, t + d, 0.5, 0.6, 'sine', this.sfx, { to: 34, wet: 0.3 }); [ch[0]! - 12, ch[0]!, ch[1]!, ch[2]!].forEach((n) => this.tone(midi(T.root + 12 + n), t + 0.44, 1.8, 0.10, 'sawtooth', this.sfx, { a: 0.25, lp: 1500, wet: 0.7 })); this.hiss(t, 1.6, 0.22, 90, 700, 0.5); }
+  /** Something vast on the move; `near` is how many metres off. */
+  great(what: 'fall' | 'land' | 'wave' | 'grind' | 'whale', near: number): void {
+    const t = this.now(), k = Math.max(0.35, 1 - near / 140);
+    if (what === 'fall') { this.hiss(t, 0.18, 0.4 * k, 2600, 500, 1.2); for (let i = 0; i < 4; i++) this.tone(150 - i * 18, t + i * 0.09, 0.16, 0.28 * k, 'square', this.sfx, { to: 60, lp: 480 }); this.tone(92, t + 0.1, 1.1, 0.3 * k, 'sawtooth', this.sfx, { to: 48, lp: 340 }); }
+    else if (what === 'land') { this.hiss(t, 0.9, 0.55 * k, 2200, 160, 0.5); this.tone(66, t, 0.7, 0.7 * k, 'sine', this.sfx, { to: 28 }); }
+    else if (what === 'wave') { this.hiss(t, 3.6, 0.5, 120, 2600, 0.5); this.tone(48, t, 3, 0.35, 'sine', this.sfx, { to: 66, a: 1.2 }); }
+    else if (what === 'grind') { this.hiss(t, 1.2, 0.2, 180, 420, 2.2); for (let i = 0; i < 5; i++) this.tone(58 + (i % 2) * 9, t + i * 0.2, 0.18, 0.24, 'sawtooth', this.sfx, { lp: 260 }); }
+    else { this.hiss(t, 1.5, 0.45, 2400, 200, 0.5); this.tone(196, t, 1.6, 0.14, 'sine', this.sfx, { to: 330, a: 0.3, wet: 1 }); this.tone(294, t + 0.5, 1.4, 0.10, 'sine', this.sfx, { to: 220, a: 0.3, wet: 1 }); }
+  }
   /** A heartbeat that quickens as something closes in. */
   thump(k: number): void { const t = this.now(); this.tone(74, t, 0.2, 0.55 * k, 'sine', this.sfx, { to: 40 }); this.tone(68, t + 0.16, 0.2, 0.42 * k, 'sine', this.sfx, { to: 38 }); }
   click(): void { this.tone(700, this.now(), 0.09, 0.14, 'sine', this.sfx, { to: 1100 }); }
