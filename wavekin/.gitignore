@@ -6,3 +6,4 @@ blender/renders
 tools/out
 
 dist-share
+.vitest/
