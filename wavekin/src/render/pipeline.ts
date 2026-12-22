@@ -48,6 +48,8 @@ export class Pipeline {
     this.quad.frustumCulled = false; this.quadScene.add(this.quad);
     const dt = new THREE.DepthTexture(1024, 1024, THREE.UnsignedIntType); dt.compareFunction = THREE.LessEqualCompare; dt.minFilter = dt.magFilter = THREE.LinearFilter;
     this.shadow = new THREE.WebGLRenderTarget(1024, 1024, { depthTexture: dt, depthBuffer: true });
+    // must exist even when shadows are off: an unset shadow sampler makes every draw that declares it fail
+    this.gl.initRenderTarget(this.shadow); this.gl.setRenderTarget(this.shadow); this.gl.clear(); this.gl.setRenderTarget(null);
     U.uShadow.value = dt;
     this.sun.layers.set(LAYER.shadow);
     this.depthMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: `void main(){ mat4 M=modelMatrix;

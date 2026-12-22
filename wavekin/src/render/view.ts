@@ -7,11 +7,12 @@ import { LAYER, U } from './ctx';
 import { bubbleMaterial, P, Particles, Splashes, Trails } from './fx';
 import { seabed, waveHeight } from './glsl';
 import { BABY_COLOURS, Hero, Pod, type Skin } from './kin';
+import { coarse } from './lod';
 import { Ocean } from './ocean';
 import { Pipeline } from './pipeline';
 import { Batch, type Look } from './solids';
 
-const ROCK: Look = { bump: 1, gloss: 10, spec: 0.05, anim: 'palm', shadow: true };
+const ROCK: Look = { bump: 0.65, gloss: 10, spec: 0.05, anim: 'palm', shadow: true };
 const PLANT: Look = { bump: 0.25, gloss: 26, spec: 0.16, thin: 0.45, anim: 'plant' };
 const STONE: Look = { bump: 0.6, gloss: 26, spec: 0.16, shadow: true };
 const GEM: Look = { gloss: 90, spec: 0.8, thin: 0.9, irid: 0.45 };
@@ -25,6 +26,8 @@ const MODELS: Record<string, [number, Look]> = {
   pearl: [130, { gloss: 150, spec: 1, irid: 0.10, thin: 0.3, emit: 0.16 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
   fish: [110, { anim: 'fish', gloss: 50, spec: 0.5, irid: 0.3, doubleSide: true }], whale: [2, { anim: 'whale', gloss: 40, spec: 0.35, bump: 0.15, shadow: true }], gull: [14, { anim: 'gull', thin: 0.6, doubleSide: true }],
 };
+/** Models with a cheap twin for the distance, and how many grid cells the twin keeps. */
+const FAR_TWIN: Record<string, number> = { staghorn: 15, brain: 11, fan: 18, island: 20, anemone: 11, table: 14, tubes: 11, stack: 20, stack2: 20, boulder: 8, bigberg: 14 };
 const CHUNK = 30, FAR = 60, NEAR_VIEW = 190, FAR_VIEW = 430;
 const TAU = Math.PI * 2;
 const ease = (a: number, b: number, k: number, dt: number): number => b + (a - b) * Math.exp(-k * dt);
@@ -54,12 +57,15 @@ export class View {
   private whaleT = -1; private whaleX = 26; private whaleS = 0; private whaleNext = 240;
   private podShown = 1; private podPop = 0;
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private E = new THREE.Euler(0, 0, 0, 'YXZ'); private V = new THREE.Vector3(); private Sc = new THREE.Vector3();
+  private radius = new Map<string, number>();
   time = 0;
   calm = false; // reduced motion
   menuAngle = 0;
 
   constructor(readonly pipe: Pipeline, kit: Map<string, THREE.BufferGeometry>, private base: string) {
     for (const [name, [cap, look]] of Object.entries(MODELS)) { const b = new Batch(kit.get(name)!, cap, look); this.batches.set(name, b); this.scene.add(b.mesh); }
+    for (const [name, cells] of Object.entries(FAR_TWIN)) { const [cap, look] = MODELS[name]!, b = new Batch(coarse(kit.get(name)!, cells), cap, { ...look, bump: look.bump ? look.bump * 0.5 : 0 }); this.batches.set(`${name}~`, b); this.scene.add(b.mesh); }
+    for (const [name, g] of kit) { g.computeBoundingSphere(); this.radius.set(name, g.boundingSphere!.radius + g.boundingSphere!.center.length()); }
     this.hero = new Hero(kit.get('kin')!); this.pod = new Pod(kit.get('kinlet')!, 24);
     this.bubbles = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 10); this.bubbles.frustumCulled = false; this.bubbles.layers.set(LAYER.clear);
     this.scene.add(this.hero.mesh, this.pod.mesh, this.ocean.surface, this.ocean.bed, this.ocean.sky, this.bubbles, this.particles.mesh, this.trails.mesh, this.splashes.mesh);
@@ -144,7 +150,7 @@ export class View {
       const b = BIOME_LIST[Math.floor(i.s / BIOME_LENGTH) % 4]!, z = -i.s, y = itemY(i, t); const rise = Math.min(1, (s + NEAR_VIEW - i.s) / 24);
       const near = Math.abs(y) < 1.6 ? waveHeight(i.x, z, t) * (1 - Math.abs(y) / 1.6) : 0;
       switch (i.kind) {
-        case 'pearl': this.place('pearl', i.x, y + near, z, 1.08 * rise * (1 + 0.08 * Math.sin(t * 5 + i.phase)), 0, t * 2 + i.phase, 0, 1.35, 0.62, 0.10); break;
+        case 'pearl': this.place('pearl', i.x, y + near, z, 1.08 * this.clear(i.x, y, z) * rise * (1 + 0.08 * Math.sin(t * 5 + i.phase)), 0, t * 2 + i.phase, 0, 1.35, 0.62, 0.10); break;
         case 'ring': this.place('ring', i.x, y + near, z, rise * (1 + 0.04 * Math.sin(t * 4)), 0, 0, t * 0.9 + i.phase, 1.35, 1.1, 0.9, 1); break;
         case 'kin': {
           this.E.set(Math.sin(t * 2 + i.phase) * 0.3, Math.PI + Math.sin(t * 0.9 + i.phase) * 0.7, Math.sin(t * 1.4 + i.phase) * 0.3); this.Q.setFromEuler(this.E);
@@ -182,7 +188,7 @@ export class View {
       case 'smash': (e.item as Item & { gone?: boolean }).gone = true; burst(30, e.x, e.item.kind === 'pillar' ? run.body.y : e.y, z, 12, P.spark, null, 0.24, 0.9); burst(8, e.x, run.body.y, z, 7, P.star, null, 0.8, 0.7); burst(10, e.x, run.body.y, z, 9, P.mist, new THREE.Color('#ffe9d0'), 0.9, 0.7); this.shake = Math.max(this.shake, 0.35); this.punch = 0.7; break;
       case 'hit': {
         this.hurt = 1; this.shake = 1; this.flash = 0.5; burst(22, run.body.x, run.body.y, z, 9, P.spark, new THREE.Color('#ff5a5a'), 0.2, 0.7);
-        for (let i = 0; i < e.lost; i++) { const h = this.follower(this.podShown - 1 - i); if (h) this.lostPod.push({ x: h.x, y: h.y, z: -h.s, vx: (i % 2 ? 1 : -1) * (7 + R() * 6), vy: 7 + R() * 5, vz: -14, t: 0, c: this.podShown - 1 - i, a: R() * 6 }); }
+        for (let i = 0; i < Math.min(e.lost, this.podShown); i++) { const h = this.follower(this.podShown - 1 - i); if (h) this.lostPod.push({ x: h.x, y: h.y, z: -h.s, vx: (i % 2 ? 1 : -1) * (7 + R() * 6), vy: 7 + R() * 5, vz: -14, t: 0, c: this.podShown - 1 - i, a: R() * 6 }); }
         break;
       }
       case 'perfect': this.punch = 1; this.ring(run.body.x, -run.body.s, 1.5); burst(18, run.body.x, 0.2, -run.body.s, 9, P.spark, new THREE.Color('#7dfff2'), 0.17, 0.6); break;
@@ -201,9 +207,12 @@ export class View {
     for (let i = 0; i < 4 * k; i++) this.particles.emit(P.mist, x + (R() - 0.5) * 2, 0.4 + R(), z - R() * 3, (R() - 0.5) * 3, 2 * k, -8 * R(), 0.9 + k, 0.8);
   }
 
+  /** Things about to hit the lens shrink away, so the way ahead is never blocked. */
+  private clear(x: number, y: number, z: number): number { const c = this.cam.position, d = Math.hypot(x - c.x, y - c.y, z - c.z); return THREE.MathUtils.smoothstep(d, 1.6, 5); }
+  private paceNow = 20;
   private follower(i: number): { x: number; y: number; s: number; vx: number; vy: number } | null {
-    const rank = Math.floor(i / 2), lag = 0.13 + rank * 0.042; const now = this.hist[0]; if (!now) return null; const want = now.t - lag;
-    for (let k = 1; k < this.hist.length; k++) { const a = this.hist[k]!, b = this.hist[k - 1]!; if (a.t <= want) { const q = (want - a.t) / Math.max(1e-5, b.t - a.t), l = (u: number, v: number): number => u + (v - u) * q; const row = (i % 2 ? 1 : -1) * (1.0 + rank * 0.42); return { x: l(a.x, b.x) + row, y: l(a.y, b.y) + Math.sin(this.time * 3 + i * 2) * 0.13, s: l(a.s, b.s), vx: l(a.vx, b.vx), vy: l(a.vy, b.vy) }; } }
+    const rank = Math.floor(i / 2), lag = (2.1 + rank * 0.5) / Math.max(12, this.paceNow); const now = this.hist[0]; if (!now) return null; const want = now.t - lag;
+    for (let k = 1; k < this.hist.length; k++) { const a = this.hist[k]!, b = this.hist[k - 1]!; if (a.t <= want) { const q = (want - a.t) / Math.max(1e-5, b.t - a.t), l = (u: number, v: number): number => u + (v - u) * q; const row = (i % 2 ? 1 : -1) * (1.05 + rank * 0.40); return { x: l(a.x, b.x) + row, y: l(a.y, b.y) + Math.sin(this.time * 3 + i * 2) * 0.13, s: l(a.s, b.s), vx: l(a.vx, b.vx), vy: l(a.vy, b.vy) }; } }
     return null;
   }
   wear(s: Skin): void { this.hero.wear(s); }
@@ -229,11 +238,20 @@ export class View {
     this.hist.unshift({ x: pose.x, y: hy, s, vx: pose.vx, vy: pose.vy, t: this.time }); while (this.hist.length > 240 || (this.hist.length > 2 && this.hist[0]!.t - this.hist[this.hist.length - 1]!.t > 2.2)) this.hist.pop();
     // pod
     this.pod.begin(); this.pod.u['uGold']!.value = this.gold; this.podShown = run ? run.pod : 3; this.podPop = Math.max(0, this.podPop - dt * 2.2);
-    for (let i = 0; i < this.podShown; i++) { const f = this.follower(i); if (!f) break; const pop = i === this.podShown - 1 ? 1 + Math.sin(this.podPop * Math.PI) * 0.8 : 1; this.E.set(Math.atan2(f.vy, Math.max(12, pose.speed) * 0.92), THREE.MathUtils.clamp(-f.vx * 0.03, -0.5, 0.5), THREE.MathUtils.clamp(-f.vx * 0.05, -0.9, 0.9) + (this.spin > 0 ? this.spin : 0)); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(f.x, f.y, -f.s), this.Q, this.Sc.setScalar(0.37 * pop)), i, this.phase * 1.25 + i * 1.7, 1, 0, f.y > 0 ? 0.3 : 0); }
-    for (const l of this.lostPod) { l.t += dt; l.vy -= 18 * dt; l.x += l.vx * dt; l.y += l.vy * dt; l.z += l.vz * dt; this.E.set(l.t * 7 + l.a, l.a, l.t * 5); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(l.x, l.y, l.z), this.Q, this.Sc.setScalar(0.44 * Math.max(0, 1 - l.t / 1.5))), l.c, l.t * 20, 1, 0, 0.4); } this.lostPod = this.lostPod.filter((l) => l.t < 1.5);
+    for (let i = 0; i < this.podShown; i++) { const f = this.follower(i); if (!f) break; const pop = i === this.podShown - 1 ? 1 + Math.sin(this.podPop * Math.PI) * 0.8 : 1; this.E.set(Math.atan2(f.vy, Math.max(12, pose.speed) * 0.92), THREE.MathUtils.clamp(-f.vx * 0.03, -0.5, 0.5), THREE.MathUtils.clamp(-f.vx * 0.05, -0.9, 0.9) + (this.spin > 0 ? this.spin : 0)); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(f.x, f.y, -f.s), this.Q, this.Sc.setScalar(0.37 * pop * (run ? 0.55 + 0.45 * this.clear(f.x, f.y, -f.s) : 1))), i, this.phase * 1.25 + i * 1.7, 1, 0, f.y > 0 ? 0.3 : 0); }
+    for (const l of this.lostPod) { l.t += dt; l.vy -= 18 * dt; l.x += l.vx * dt; l.y += l.vy * dt; l.z += l.vz * dt; this.E.set(l.t * 7 + l.a, l.a, l.t * 5); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(l.x, l.y, l.z), this.Q, this.Sc.setScalar(0.4 * Math.max(0, 1 - l.t / 1.5) * this.clear(l.x, l.y, l.z))), l.c, l.t * 20, 1, 0, 0.4); } this.lostPod = this.lostPod.filter((l) => l.t < 1.5);
     // world
     for (const x of this.batches.values()) x.begin();
-    for (const d of this.decor) { const z = -d.mat.elements[14]!; if (z < s - 60) continue; this.batches.get(d.m)!.add(d.mat, d.c.r, d.c.g, d.c.b, d.g); }
+    // only what the lens can see (shadow casters get extra room), cheaper twins further out, and coral grows in instead of popping
+    const seaDecor = this.pipe.quality.ratio < 1 ? 58 : 84, nearK = this.pipe.quality.ratio < 1 ? 0.6 : 1, vm = this.cam.matrixWorldInverse, ty = Math.tan((this.cam.fov * Math.PI) / 360) * 1.06, tx = ty * this.cam.aspect;
+    for (const d of this.decor) {
+      const e = d.mat.elements, r = this.radius.get(d.m)! * Math.hypot(e[4]!, e[5]!, e[6]!), p = this.V.set(e[12]!, e[13]!, e[14]!).applyMatrix4(vm), far = -p.z, room = r + (MODELS[d.m]![1].shadow ? 9 : 1);
+      if (far < -room || Math.abs(p.x) > Math.max(far, 0) * tx + room * 1.25 || Math.abs(p.y) > Math.max(far, 0) * ty + room * 1.4) continue;
+      const small = MODELS[d.m]![1].anim === 'plant' || e[13]! < -5; let m = d.mat;
+      if (small && far > seaDecor - 14) { if (far > seaDecor) continue; m = this.M.copy(d.mat).scale(this.Sc.setScalar((seaDecor - far) / 14)); }
+      const twin = FAR_TWIN[d.m] && far - r * 0.5 > (small ? 24 : d.m === 'island' || d.m === 'bigberg' ? 80 : 45) * nearK;
+      this.batches.get(twin ? `${d.m}~` : d.m)!.add(m, d.c.r, d.c.g, d.c.b, d.g);
+    }
     const nb = run ? this.items(run.course.items, s, t) : 0; this.bubbles.count = nb; this.bubbles.visible = nb > 0; this.bubbles.instanceMatrix.needsUpdate = true;
     this.life(s, this.time, b);
     if (this.whaleT >= 0) { const d = 4.6, k = (this.whaleT += dt) / d, z = -(this.whaleS + this.whaleT * 13), y = -13 + 50 * k * (1 - k) * 1.72; const vy = (50 * 1.72 * (1 - 2 * k)) / d; const was = this.whaleT - dt; const yw = -13 + 50 * (was / d) * (1 - was / d) * 1.72; if ((yw < 0) !== (y < 0)) { for (let i = 0; i < 4; i++) this.splashes.add(this.whaleX + (i - 1.5) * 2.4, z + (i % 2) * 3, this.time, 3.2); this.ring(this.whaleX, z, 3); } this.place('whale', this.whaleX, y, z, 1.15, Math.atan2(vy, 13) * 0.8, this.whaleX > 0 ? 0.35 : -0.35, k * 1.4 * Math.sign(this.whaleX), 1, 1, 1, b.glow); if (k >= 1) this.whaleT = -1; }
@@ -252,6 +270,7 @@ export class View {
   }
 
   private camera(p: Pose, run: Run | null, hy: number, dt: number, aspect: number): void {
+    this.paceNow = p.speed;
     const c = this.cam, tall = aspect < 0.8; this.punch = Math.max(0, this.punch - dt * 1.7); this.shake = Math.max(0, this.shake - dt * 2.4);
     if (!run) { // menu: drift around the front of the kin
       const a = 2.62 + Math.sin(this.time * 0.17) * 0.42, d = tall ? 6.1 : 5.2; this.side = 1;
@@ -261,7 +280,7 @@ export class View {
     this.camY = ease(this.camY, want, hy > -1.5 && this.camY > 0 ? 5.5 : 8.5, dt); this.camX = ease(this.camX, p.x * 0.84, 7, dt);
     const side = this.camY > (this.side > 0 ? -0.1 : 0.1) ? 1 : -1; if (side !== this.side) { this.side = side; this.wet = side > 0 ? 1 : 0.42; }
     let y = this.camY; const surf = waveHeight(this.camX, c.position.z, this.time); if (side > 0) y = Math.max(y, surf + 0.75); else y = Math.min(y, surf - 0.65);
-    this.dist = ease(this.dist, (tall ? 7.7 : 6.9) + run.body.boost * 0.10 + (run.rush > 0 ? 0.9 : 0) - (p.air ? -0.5 : 0), 4, dt); this.lookY = ease(this.lookY, hy * 0.80 + (hy < -1.5 ? 0.1 : 0.55), 8, dt);
+    this.dist = ease(this.dist, (tall ? 7.7 : 6.9) + run.body.boost * 0.10 + (run.rush > 0 ? 0.9 : 0) + Math.min(1.1, run.pod * 0.1) - (p.air ? -0.5 : 0), 4, dt); this.lookY = ease(this.lookY, hy * 0.80 + (hy < -1.5 ? 0.1 : 0.55), 8, dt);
     const k = this.calm ? 0 : this.shake * this.shake * 0.35, n = (q: number): number => Math.sin(this.time * 47 + q) * Math.sin(this.time * 31 + q * 2) * k;
     c.position.set(this.camX + n(0), y + n(3), -p.s + this.dist); c.up.set(this.calm ? 0 : -p.vx * 0.006, 1, 0).normalize(); c.lookAt(this.camX * 0.5 + p.x * 0.5, this.lookY + (y - hy) * 0.12, -p.s - 9);
     c.aspect = aspect; c.fov = (tall ? 69 : 54) + (this.calm ? 0 : this.punch * 7 + this.pipe.fx.boost * 11); c.updateProjectionMatrix();

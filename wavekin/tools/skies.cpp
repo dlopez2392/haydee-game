@@ -50,7 +50,7 @@ struct Sky { const char* name; V zen, mid, hor; float midAt; float sunAz, sunEl;
   float cover, tall, dens, scale; float hazeKm; V haze; int night; float cirrus; V cirrusCol; float seed; };
 static const float DEG = PI / 180;
 static Sky skies[] = {
- {"lagoon", hex(0x0648d6), hex(0x1f97ff), hex(0x9fefff), .30f, 16, 34, V{1.0f,.95f,.84f}*3.4f, .35f, hex(0x9cc8ff)*1.35f, hex(0xc9c4ff)*1.05f, .335f, 1.0f, 1.0f, 1.0f, 44, hex(0xc4f3ff), 0, .30f, hex(0xffffff)*1.05f, 11.3f},
+ {"lagoon", hex(0x0648d6), hex(0x1f97ff), hex(0x9fefff), .30f, 16, 34, V{1.0f,.95f,.84f}*3.4f, .35f, hex(0xa8d0ff)*1.75f, hex(0xb4c8ff)*1.35f, .285f, .95f, 1.0f, 1.0f, 44, hex(0xc4f3ff), 0, .30f, hex(0xffffff)*1.05f, 64.9f},
  {"ember",  hex(0x3a1f9c), hex(0xf0407e), hex(0xffb347), .24f, 9, 9, V{1.0f,.50f,.20f}*4.2f, .9f, hex(0xb04be0)*.62f, hex(0xff4f86)*.85f, .39f, 1.1f, 1.1f, 1.0f, 46, hex(0xff9a55), 0, .75f, hex(0xff7a70)*1.2f, 47.9f},
  {"glow",   hex(0x07073a), hex(0x1a1f8c), hex(0x18a7c9), .28f, 13, 27, V{.62f,.78f,1.0f}*1.25f, .30f, hex(0x4b3fe0)*.55f, hex(0x6a2fc0)*.50f, .31f, .75f, 1.0f, 1.0f, 40, hex(0x1b7fae), 1, .0f, hex(0x5a6cff)*.5f, 83.2f},
  {"frost",  hex(0x4a5cf0), hex(0xb79cff), hex(0xffd3ea), .30f, 12, 17, V{1.0f,.78f,.74f}*3.0f, .6f, hex(0xb4b0ff)*1.15f, hex(0xffaee0)*.98f, .37f, .85f, .9f, 1.15f, 42, hex(0xffd9ee), 0, .85f, hex(0xffe1f3)*1.1f, 121.7f},

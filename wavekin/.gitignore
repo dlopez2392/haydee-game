@@ -4,3 +4,5 @@ dist
 __pycache__
 blender/renders
 tools/out
+
+dist-share

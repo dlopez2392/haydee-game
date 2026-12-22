@@ -92,7 +92,7 @@ export class Pod {
   begin(): void { this.n = 0; }
   add(m: THREE.Matrix4, colour: number, phase: number, strength: number, bend: number, fin: number): void {
     if (this.n >= this.cap) return;
-    const c = BABY_COLOURS[colour % BABY_COLOURS.length]!;
+    const c = BABY_COLOURS[Math.abs(colour) % BABY_COLOURS.length]!;
     m.toArray(this.mesh.instanceMatrix.array as Float32Array, this.n * 16);
     this.back.setXYZW(this.n, c.r, c.g, c.b, 1); this.anim.setXYZW(this.n++, phase, strength, bend, fin);
   }

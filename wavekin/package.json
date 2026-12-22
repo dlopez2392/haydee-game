@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bots": "tsx tools/bots.ts",
-    "e2e": "node tools/e2e.cjs"
+    "e2e": "node tools/e2e.cjs",
+    "build:share": "tsc --noEmit && vite build --mode share"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "5.3.1",

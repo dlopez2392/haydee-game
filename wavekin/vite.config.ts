@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite';
 
-// Kept unminified enough to debug on a phone; three.js is split out so game updates stay small.
-export default defineConfig({
+/** `--mode share` builds a copy for hosts that serve only plain pages: fonts inlined, no manifest or service worker. */
+export default defineConfig(({ mode }) => ({
   base: './',
-  build: { target: 'es2022', chunkSizeWarningLimit: 900, assetsInlineLimit: 0 },
-});
+  build: { target: 'es2022', assetsInlineLimit: mode === 'share' ? 60_000 : 0, chunkSizeWarningLimit: 900, outDir: mode === 'share' ? 'dist-share' : 'dist' },
+  plugins: mode === 'share' ? [{ name: 'share', transformIndexHtml: (h: string) => h.replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\s*/g, '').replace(/ crossorigin/g, '') }] : [],
+}));

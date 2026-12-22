@@ -11,7 +11,7 @@ const ICON = {
 };
 const PEARL = '<i class="pearl"></i>';
 const fmt = (n: number): string => Math.floor(n).toLocaleString('en');
-export interface Handlers { play(daily: boolean): void; pause(): void; resume(): void; home(): void; again(): void; revive(): void; buy(id: string): void; set(s: Partial<Settings>): void; click(): void }
+export interface Handlers { play(daily: boolean): void; pause(): void; resume(): void; home(): void; again(): void; revive(): void; buy(id: string): void; unpreview(): void; set(s: Partial<Settings>): void; click(): void }
 export interface Result { score: number; best: boolean; metres: number; pearls: number; pod: number; rings: number; perfect: number; place: string; goals: { text: string; pay: number }[]; canRevive: boolean; daily: boolean }
 export const REVIVE_COST = 100;
 
@@ -30,11 +30,11 @@ export class Ui {
     g('pause').addEventListener('click', () => on.pause());
     this.sheet.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (!b || (b as HTMLButtonElement).disabled) return; on.click(); const [a, v] = b.dataset['do']!.split(':');
-      switch (a) { case 'play': on.play(false); break; case 'daily': on.play(true); break; case 'again': on.again(); break; case 'home': on.home(); break; case 'resume': on.resume(); break; case 'revive': on.revive(); break; case 'kin': this.kin(); break; case 'goals': this.goals(); break; case 'settings': this.settings(); break; case 'menu': this.menu(); break; case 'buy': on.buy(v!); this.kin(); break; case 'toggle': { const k = v as 'sound' | 'music' | 'haptics' | 'calm'; on.set({ [k]: !this.save.settings[k] }); this.settings(); break; } case 'quality': on.set({ quality: v as Settings['quality'] }); this.settings(); break; }
+      switch (a) { case 'play': on.play(false); break; case 'daily': on.play(true); break; case 'again': on.again(); break; case 'home': on.home(); break; case 'resume': on.resume(); break; case 'revive': on.revive(); break; case 'kin': this.kin(); break; case 'goals': this.goals(); break; case 'settings': this.settings(); break; case 'menu': on.unpreview(); this.menu(); break; case 'buy': on.buy(v!); this.kin(v!); break; case 'toggle': { const k = v as 'sound' | 'music' | 'haptics' | 'calm'; on.set({ [k]: !this.save.settings[k] }); this.settings(); break; } case 'quality': on.set({ quality: v as Settings['quality'] }); this.settings(); break; }
     });
   }
   private show(cls: string, html: string): void { this.sheet.className = cls; this.sheet.innerHTML = html; this.sheet.hidden = false; }
-  hide(): void { this.sheet.hidden = true; this.sheet.innerHTML = ''; }
+  hide(): void { this.sheet.hidden = true; this.sheet.className = ''; this.sheet.innerHTML = ''; }
   get open(): boolean { return !this.sheet.hidden; }
 
   menu(): void {
@@ -44,9 +44,10 @@ export class Ui {
       <button class="big" data-do="play">Play</button>
       <nav><button data-do="kin">${ICON.kin}<span>Kin</span></button><button data-do="goals">${ICON.goal}<span>Goals</span></button><button data-do="daily">${ICON.day}<span>Daily tide</span></button><button data-do="settings">${ICON.gear}<span>Settings</span></button></nav>`);
   }
-  private kin(): void {
-    const s = this.save;
-    this.show('panel kin', `<header><button class="back" data-do="menu">Back</button><h2>Choose your kin</h2><span class="chip">${PEARL}${fmt(s.pearls)}</span></header><div class="gap"></div><div class="cards">${SKINS.map((k) => { const own = s.skins.includes(k.id), sel = s.skin === k.id; return `<button class="card${sel ? ' sel' : ''}" data-do="buy:${k.id}" ${!own && s.pearls < k.cost ? 'disabled' : ''} style="--a:${k.back};--b:${k.belly};--c:${k.mark};--d:${k.fin};--e:${k.tip}"><i class="sw"></i><b>${k.name}</b><small>${sel ? 'Swimming' : own ? 'Choose' : PEARL + fmt(k.cost)}</small></button>`; }).join('')}</div>`);
+  private kin(look = ''): void {
+    const s = this.save, was = this.sheet.querySelector('.cards')?.scrollLeft ?? 0;
+    this.show('panel kin', `<header><button class="back" data-do="menu">Back</button><h2>Choose your kin</h2><span class="chip">${PEARL}${fmt(s.pearls)}</span></header><div class="gap"></div><div class="cards">${SKINS.map((k) => { const own = s.skins.includes(k.id), sel = s.skin === k.id; return `<button class="card${sel ? ' sel' : ''}${look === k.id && !own ? ' look' : ''}${!own && s.pearls < k.cost ? ' dear' : ''}" data-do="buy:${k.id}" style="--a:${k.back};--b:${k.belly};--c:${k.mark};--d:${k.fin};--e:${k.tip}"><i class="sw"></i><b>${k.name}</b><small>${sel ? 'Swimming' : own ? 'Choose' : PEARL + fmt(k.cost)}</small></button>`; }).join('')}</div>`);
+    this.sheet.querySelector('.cards')!.scrollLeft = was;
   }
   private goalRows(): string { return this.save.goals.map((g) => { const v = goalView(g); return `<li><div><b>${v.text}</b><span>${PEARL}${v.pay}</span></div><i class="prog"><u style="width:${(v.got / v.need) * 100}%"></u></i><small>${fmt(v.got)} of ${fmt(v.need)}</small></li>`; }).join(''); }
   private goals(): void { const n = 5 - (this.save.done % 5); this.show('panel', `<header><button class="back" data-do="menu">Back</button><h2>Goals</h2><span class="chip">${this.save.done} done</span></header><ul class="goals">${this.goalRows()}</ul><p class="note">${startPod(this.save) < 4 ? `Finish ${n} more to start every run with a bigger pod.` : 'You start every run with a full family of four.'}</p>`); }

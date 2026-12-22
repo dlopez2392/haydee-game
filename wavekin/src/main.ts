@@ -26,7 +26,8 @@ const ui = new Ui(save, {
   resume: () => { state = 'play'; sound.suspend(false); ui.play(); input.lift(); },
   home: () => { sound.suspend(false); run = null; state = 'menu'; sound.heat = 0; sound.tune = 0; sound.rush = false; view.reset(); ui.menu(); },
   revive: () => { if (!run || save.pearls < REVIVE_COST) return; save.pearls -= REVIVE_COST; store(save); run.revive(); state = 'play'; ui.play(); input.lift(); },
-  buy: (id) => { const k = SKINS.find((s) => s.id === id)!; if (!save.skins.includes(id)) { if (save.pearls < k.cost) return; save.pearls -= k.cost; save.skins.push(id); sound.coin(); } save.skin = id; view.wear(k); store(save); },
+  buy: (id) => { const k = SKINS.find((s) => s.id === id)!; if (!save.skins.includes(id)) { if (save.pearls < k.cost) { view.wear(k); return; } save.pearls -= k.cost; save.skins.push(id); sound.coin(); } save.skin = id; view.wear(k); store(save); },
+  unpreview: () => view.wear(SKINS.find((s) => s.id === save.skin)!),
   set: (s) => { Object.assign(save.settings, s); store(save); sound.apply(save.settings.sound, save.settings.music); view.calm = save.settings.calm; if (s.quality) setQuality(); },
 });
 
@@ -113,6 +114,7 @@ function govern(ms: number): void {
 const pose: Pose = { x: 0, y: -0.2, s: 40, vx: 0, vy: 0, speed: 12, air: false };
 let clock = 0;
 function advance(dt: number): void {
+  if (!(dt > 0)) return;
   let sim = dt; if (slow > 0) { slow -= dt; if (!save.settings.calm) sim *= 0.25; }
   if (run && (state === 'play' || state === 'dying')) {
     if (state === 'play') {
@@ -131,7 +133,8 @@ function advance(dt: number): void {
   } else if (run) view.frame(pose, run, state === 'over' ? dt * 0.15 : 0, W / H, state === 'over' ? 1 : 0);
 }
 let last = 0;
-function loop(now: number): void { requestAnimationFrame(loop); const ms = now - last; last = now; if (frozen) return; govern(ms); advance(Math.min(0.05, ms / 1000)); }
+function loop(now: number): void { requestAnimationFrame(loop); const ms = Math.max(0, now - last); last = Math.max(last, now); // the first frame's stamp can predate our own clock
+   if (frozen) return; govern(ms); advance(Math.min(0.05, ms / 1000)); }
 
 async function main(): Promise<void> {
   pipe = new Pipeline(canvas); let p = 0; const bump = (v: number): void => { p = Math.max(p, v); bar.style.transform = `scaleX(${p})`; };
@@ -140,9 +143,10 @@ async function main(): Promise<void> {
   const first = BIOME_LIST[biomeAt(Number(Q.get('at')) || 0) % 4]!.id; await Promise.all([view.loadTextures(), view.loadSky('lagoon'), view.loadSky(first)]); bump(0.85); msg.textContent = 'Waking the kin';
   setQuality(); addEventListener('resize', resize); await new Promise((r) => setTimeout(r, 30));
   advance(0.016); bump(1); ui.menu(); boot.classList.add('off'); setTimeout(() => boot.remove(), 600);
+  if (Q.has('debug')) addEventListener('wk-quality', () => { level = QUALITIES.findIndex((x) => x.name === new URLSearchParams(location.search).get('quality')); resize(); });
   if (Q.has('debug')) Object.assign(window, { wk: { view, pipe, ui, save, sound, start, advance, get run() { return run; }, get state() { return state; }, freeze: (v: boolean) => (frozen = v) } });
   if (Q.has('play')) start(false);
   last = performance.now(); requestAnimationFrame(loop);
-  if ('serviceWorker' in navigator && import.meta.env.PROD && Q.get('sw') !== '0' && location.protocol === 'https:' && window.top === window) navigator.serviceWorker.register(`${base}sw.js`).catch(() => undefined);
+  if ('serviceWorker' in navigator && import.meta.env.MODE === 'production' && Q.get('sw') !== '0' && location.protocol === 'https:' && window.top === window) navigator.serviceWorker.register(`${base}sw.js`).catch(() => undefined);
 }
 main().catch((e: unknown) => { console.error(e); msg.textContent = 'This device could not start the 3D view. Try updating your browser.'; });
