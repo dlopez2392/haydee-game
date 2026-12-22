@@ -27,6 +27,8 @@ export const GOALS: Goal[] = [
   { id: 'rush', text: (n) => `Trigger ${n} Tide Rushes`, tiers: [1, 5, 15, 40, 100], total: true, of: (s) => s.rushes },
   { id: 'streak', text: (n) => `Chain ${n} perfect dives in a row`, tiers: [2, 3, 5, 7, 10], total: false, of: (s) => s.bestStreak },
   { id: 'rescue', text: (n) => `Rescue ${n} babies`, tiers: [5, 20, 60, 150, 400], total: true, of: (s) => s.rescued },
+  { id: 'tricks', text: (n) => `Do ${n} tricks in the air`, tiers: [5, 40, 120, 300, 800], total: true, of: (s) => s.tricks },
+  { id: 'bonds', text: (n) => (n === 1 ? 'Befriend the Great Serpent' : `Befriend the Serpent ${n} times`), tiers: [1, 3, 8, 16, 30], total: true, of: (s) => s.bonds },
   { id: 'score', text: (n) => `Score ${n.toLocaleString('en')}`, tiers: [10000, 40000, 120000, 300000, 1000000], total: false, of: (_, e) => e.score },
 ];
 const goal = (id: string): Goal => GOALS.find((g) => g.id === id)!;

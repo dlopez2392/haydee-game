@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { BIOME_LENGTH, itemY, type Item } from '../core/course';
+import { BIOME_LENGTH, HAZARDS, itemY, type Item } from '../core/course';
 import { Rng } from '../core/rng';
-import type { GameEvent, Run } from '../core/run';
+import { Run, type GameEvent } from '../core/run';
+import { boonInfo } from '../core/boons';
 import { BIOME_LIST, sunDir, type Biome, type Decor } from './biomes';
 import { LAYER, U } from './ctx';
 import { bubbleMaterial, P, Particles, Splashes, Trails } from './fx';
@@ -11,6 +12,7 @@ import { coarse } from './lod';
 import { Ocean } from './ocean';
 import { Pipeline } from './pipeline';
 import { Batch, type Look } from './solids';
+import { Gate, Geysers, Serpent, Whirls } from './spectacle';
 
 const ROCK: Look = { bump: 0.65, gloss: 10, spec: 0.05, anim: 'palm', shadow: true };
 const PLANT: Look = { bump: 0.25, gloss: 26, spec: 0.16, thin: 0.45, anim: 'plant' };
@@ -24,6 +26,8 @@ const MODELS: Record<string, [number, Look]> = {
   column: [60, STONE], fallen: [30, STONE], gate: [6, STONE], crystal: [60, GEM], cspire: [50, { ...GEM, shadow: true }], berg: [50, ICE], bigberg: [12, { ...ICE, shadow: false }], slab: [14, ICE],
   log: [14, { ...ROCK, bump: 0.8 }], urchin: [40, { gloss: 60, spec: 0.5, glow: 2.6, shadow: true }], jelly: [36, { anim: 'jelly', gloss: 60, spec: 0.4, thin: 1, glow: 1.5, blend: 'alpha', doubleSide: true }],
   pearl: [130, { gloss: 150, spec: 1, irid: 0.10, thin: 0.3, emit: 0.16 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
+  star: [6, { gloss: 90, spec: 0.9, glow: 1.2, emit: 0.5, shadow: true }], lily: [5, { gloss: 40, spec: 0.3, thin: 0.8, glow: 1.6, shadow: true, doubleSide: true }], plate: [8, { ...ICE, bump: 0.08, glow: 1.6 }],
+  serpent: [1, { gloss: 60, spec: 0.55, thin: 0.35, glow: 1.6, emit: 0.35, anim: 'mane', irid: 0.12, doubleSide: true, shadow: true }],
   fish: [110, { anim: 'fish', gloss: 50, spec: 0.5, irid: 0.3, doubleSide: true }], whale: [2, { anim: 'whale', gloss: 40, spec: 0.35, bump: 0.15, shadow: true }], gull: [14, { anim: 'gull', thin: 0.6, doubleSide: true }],
 };
 /** Models with a cheap twin for the distance, and how many grid cells the twin keeps. */
@@ -45,6 +49,8 @@ export class View {
   private bubbles: THREE.InstancedMesh;
   private trails = new Trails();
   private splashes = new Splashes();
+  private serpent = new Serpent(); private whirls = new Whirls(); private geysers = new Geysers(); private gate = new Gate();
+  private flip = 0; private flipRate = 0; private shell: THREE.InstancedMesh; private shellPop = 0; private lilies: { x: number; s: number; t: number }[] = []; private burn = 0;
   private skies = new Map<string, THREE.Texture>();
   private loading = new Set<string>();
   private decorKey = '';
@@ -68,6 +74,8 @@ export class View {
     for (const [name, g] of kit) { g.computeBoundingSphere(); this.radius.set(name, g.boundingSphere!.radius + g.boundingSphere!.center.length()); }
     this.hero = new Hero(kit.get('kin')!); this.pod = new Pod(kit.get('kinlet')!, 24);
     this.bubbles = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 10); this.bubbles.frustumCulled = false; this.bubbles.layers.set(LAYER.clear);
+    this.shell = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 1); this.shell.frustumCulled = false; this.shell.layers.set(LAYER.clear); this.shell.visible = false;
+    this.scene.add(this.serpent.body, this.whirls.mesh, this.geysers.mesh, this.gate.group, this.shell);
     this.scene.add(this.hero.mesh, this.pod.mesh, this.ocean.surface, this.ocean.bed, this.ocean.sky, this.bubbles, this.particles.mesh, this.trails.mesh, this.splashes.mesh);
     this.scene.matrixWorldAutoUpdate = true;
   }
@@ -145,13 +153,19 @@ export class View {
     let nb = 0;
     for (const i of list) {
       if (i.s < s - 14) continue; if (i.s > s + NEAR_VIEW) break;
-      const pick = i.kind === 'pearl' || i.kind === 'kin' || i.kind === 'ring';
+      if (i.kind === 'gate') continue;
+      const pick = !HAZARDS.has(i.kind) && i.kind !== 'bell' && i.kind !== 'geyser';
       if (i.done && (pick || (i as Item & { gone?: boolean }).gone)) continue;
       const b = BIOME_LIST[Math.floor(i.s / BIOME_LENGTH) % 4]!, z = -i.s, y = itemY(i, t); const rise = Math.min(1, (s + NEAR_VIEW - i.s) / 24);
       const near = Math.abs(y) < 1.6 ? waveHeight(i.x, z, t) * (1 - Math.abs(y) / 1.6) : 0;
       switch (i.kind) {
         case 'pearl': this.place('pearl', i.x, y + near, z, 1.08 * this.clear(i.x, y, z) * rise * (1 + 0.08 * Math.sin(t * 5 + i.phase)), 0, t * 2 + i.phase, 0, 1.35, 0.62, 0.10); break;
         case 'ring': this.place('ring', i.x, y + near, z, rise * (1 + 0.04 * Math.sin(t * 4)), 0, 0, t * 0.9 + i.phase, 1.35, 1.1, 0.9, 1); break;
+        case 'star': { const p = 1 + 0.08 * Math.sin(t * 6 + i.phase); this.place('star', i.x, y, z, 1.15 * p * rise, 0, t * 2.4 + i.phase, 0.12, 1.4, 1.1, 0.8, 1); if (Math.random() < 0.25) this.particles.emit(P.star, i.x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3, z, 0, 0, 0, 0.35, 0.6, 1, 0.85, 0.3); break; }
+        case 'whirl': this.whirls.add(i.x, y, z, 0.95 * rise, Math.min(1, (i.s - s + 2) / 5)); break;
+        case 'geyser': this.geysers.add(i.x, z); if (i.s - s < 90 && Math.random() < 0.6) { const a = Math.random() * TAU; this.particles.emit(P.drop, i.x + Math.cos(a), 0.3 + Math.random() * 6, z + Math.sin(a), Math.cos(a) * 3, 6 + Math.random() * 7, Math.sin(a) * 3, 0.1 + Math.random() * 0.1, 1); this.particles.emit(P.mist, i.x + Math.cos(a) * 1.5, 0.5 + Math.random() * 2, z, Math.cos(a) * 3, 3, 0, 1.6, 0.9, 1, 0.9, 0.8); } break;
+        case 'bell': { const q = this.lilies.find((l) => l.s === i.s), sq = q ? Math.exp(-q.t * 3) * Math.cos(q.t * 16) : 0; this.E.set(0, i.look * TAU + t * 0.2, 0); this.Q.setFromEuler(this.E); this.batches.get('lily')!.add(this.M.compose(this.V.set(i.x, waveHeight(i.x, z, t) * 0.6 + 0.12 - sq * 0.7, z), this.Q, this.Sc.set(1.05 + sq * 0.2, 1.25 - sq * 0.8, 1.05 + sq * 0.2).multiplyScalar(0.35 + 0.65 * this.clear(i.x, 0.8, z))), 1, 1, 1, 1 + Math.abs(sq) * 2); break; }
+        case 'plate': this.place('plate', i.x, waveHeight(i.x, z, t) * 0.5 + 0.04, z, 1.05, Math.sin(t + i.phase) * 0.04, i.look * TAU, Math.cos(t * 0.8 + i.phase) * 0.04, 1, 1, 1, 1); break;
         case 'kin': {
           this.E.set(Math.sin(t * 2 + i.phase) * 0.3, Math.PI + Math.sin(t * 0.9 + i.phase) * 0.7, Math.sin(t * 1.4 + i.phase) * 0.3); this.Q.setFromEuler(this.E);
           this.pod.add(this.M.compose(this.V.set(i.x, y + near, z), this.Q, this.Sc.setScalar(0.62 * rise)), Math.floor(i.look * 12), t * 9 + i.phase, 0.7, 0, 0.25);
@@ -184,6 +198,16 @@ export class View {
       case 'pearl': { const c = new THREE.Color().setHSL((0.12 + e.chain * 0.018) % 1, 1, 0.65); burst(4, e.x, e.y, z, 3.5, P.spark, c, 0.13, 0.42); p.emit(P.star, e.x, e.y, z, 0, 1, -18, 0.55, 0.38, c.r, c.g, c.b); break; }
       case 'ring': burst(26, e.x, e.y, z, 8, P.spark, new THREE.Color('#ffd23f'), 0.17, 0.7); burst(6, e.x, e.y, z, 5, P.star, new THREE.Color('#8ffff0'), 0.6, 0.6); this.punch = Math.max(this.punch, 0.6); if (e.y > 1.5) this.twirl(1); break;
       case 'rescue': burst(16, e.x, e.y, z, 5, P.spark, null, 0.16, 0.8); burst(10, e.x, e.y, z, 4, P.star, null, 0.6, 0.8); if (e.y < 0) burst(14, e.x, e.y, z, 4, P.bubble, null, 0.14, 1.4); this.podPop = 1; break;
+      case 'star': burst(26, e.x, e.y, z - 3, 9, P.spark, new THREE.Color('#ffc21f'), 0.17, 0.7); burst(5, e.x, e.y, z - 5, 7, P.star, new THREE.Color('#ffe27a'), 0.6, 0.6); this.punch = 1; this.flash = 0.25; break;
+      case 'whirl': burst(7, e.x, e.y, z, 6, P.spark, new THREE.Color('#7dfff2'), 0.13, 0.5); this.punch = Math.max(this.punch, 0.35); break;
+      case 'geyser': this.splash(e.x, z, 1.5, 24); this.punch = 1; this.shake = Math.max(this.shake, 0.4); this.twirl(1); burst(22, e.x, 1, z, 8, P.mist, new THREE.Color('#ffe2c8'), 1.5, 0.9); break;
+      case 'bell': this.lilies.push({ x: e.x, s: e.s, t: 0 }); this.ring(e.x, z, 1.3); burst(26, e.x, 0.8, z, 8, P.spark, new THREE.Color('#ffb0e8'), 0.17, 0.8); burst(6, e.x, 1, z, 5, P.star, new THREE.Color('#ffe45c'), 0.7, 0.7); this.punch = 0.7; this.tumble(1); break;
+      case 'plate': for (let i = 0; i < 26; i++) { const a = R() * TAU, v = 3 + R() * 9; p.emit(P.drop, e.x + Math.cos(a) * 1.4 * R(), 0.2, z + Math.sin(a) * 1.4, Math.cos(a) * v, 5 + R() * 9, Math.sin(a) * v - 14, 0.12 + R() * 0.16, 1, 1.5, 1.8, 2); } burst(14, e.x, 0.3, z, 8, P.star, new THREE.Color('#bff4ff'), 0.6, 0.6); this.ring(e.x, z, 1.2); this.shake = Math.max(this.shake, 0.3); this.punch = Math.max(this.punch, 0.6); break;
+      case 'trick': if (e.kind === 'up') { this.tumble(1); burst(14, run.body.x, run.body.y - 0.6, -run.body.s, 5, P.star, null, 0.5, 0.5); this.punch = Math.max(this.punch, 0.4); } else { this.twirl(e.kind === 'left' ? 1 : -1); burst(8, run.body.x, run.body.y, -run.body.s, 6, P.spark, null, 0.14, 0.5); } break;
+      case 'boon': { const c = new THREE.Color(boonInfo(e.boon).colour); this.flash = 0.55; this.punch = 1; for (let i = 0; i < 64; i++) { const a = (i / 64) * TAU, v = i % 2 ? 13 : 9; p.emit(P.spark, run.body.x + Math.cos(a), run.body.y + Math.sin(a), z, Math.cos(a) * v, Math.sin(a) * v, -10, 0.24, 0.8, c.r * 1.4, c.g * 1.4, c.b * 1.4); } for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; p.emit(P.star, run.body.x + Math.cos(a) * 2.4, run.body.y + Math.sin(a) * 2.4, z - 4, Math.cos(a) * 5, Math.sin(a) * 5, -12, 0.8, 0.8, 1, 1, 0.9); } this.twirl(1); break; }
+      case 'shield': this.shellPop = 1; this.shake = 0.6; burst(36, e.x, e.y, z, 9, P.bubble, null, 0.2, 1.1); burst(18, e.x, e.y, z, 10, P.spark, new THREE.Color('#5ff0d0'), 0.2, 0.7); break;
+      case 'coil': this.serpent.begin(e.coil, run.body.s); this.shake = Math.max(this.shake, 0.7); break;
+      case 'coilEnd': if (e.bond) { this.flash = 0.8; burst(70, run.body.x, run.body.y, -run.body.s - 5, 14, P.star, null, 1, 1.2); } break;
       case 'near': burst(8, (e.x + run.body.x) / 2, run.body.y, z, 5, P.spark, new THREE.Color('#ffffff'), 0.11, 0.4); this.punch = Math.max(this.punch, 0.25); break;
       case 'smash': (e.item as Item & { gone?: boolean }).gone = true; burst(30, e.x, e.item.kind === 'pillar' ? run.body.y : e.y, z, 12, P.spark, null, 0.24, 0.9); burst(8, e.x, run.body.y, z, 7, P.star, null, 0.8, 0.7); burst(10, e.x, run.body.y, z, 9, P.mist, new THREE.Color('#ffe9d0'), 0.9, 0.7); this.shake = Math.max(this.shake, 0.35); this.punch = 0.7; break;
       case 'hit': {
@@ -199,7 +223,8 @@ export class View {
       case 'over': case 'rushEnd': break;
     }
   }
-  private twirl(n: number): void { if (this.spin <= 0) { this.spin = TAU * n; this.spinRate = this.spin / 0.62; } }
+  private twirl(n: number): void { if (this.spin === 0) { this.spin = TAU * n; this.spinRate = this.spin / 0.5; } }
+  private tumble(n: number): void { if (this.flip === 0) { this.flip = TAU * n; this.flipRate = this.flip / 0.6; } }
   private ring(x: number, z: number, k: number): void { U.uRing.value[this.ringNext]!.set(x, z, this.time, k); this.ringNext = (this.ringNext + 1) % 8; }
   private splash(x: number, z: number, k: number, speed: number): void {
     if (k < 0.2) return; const R = Math.random; this.ring(x, z, k); if (k > 0.35) this.splashes.add(x, z, this.time, Math.min(k, 1) * 0.8);
@@ -216,7 +241,7 @@ export class View {
     return null;
   }
   wear(s: Skin): void { this.hero.wear(s); }
-  reset(): void { this.hist.length = 0; this.decorKey = ''; this.camY = 2.2; this.side = 1; this.lostPod.length = 0; this.trails.reset(); this.particles.clear(); this.whaleT = -1; this.whaleNext = 240; this.hurt = this.flash = this.shake = this.spin = this.gold = this.wet = 0; this.podShown = 1; }
+  reset(): void { this.hist.length = 0; this.decorKey = ''; this.camY = 2.2; this.side = 1; this.lostPod.length = 0; this.trails.reset(); this.particles.clear(); this.whaleT = -1; this.whaleNext = 240; this.hurt = this.flash = this.shake = this.spin = this.gold = this.wet = this.flip = this.burn = this.shellPop = 0; this.podShown = 1; this.serpent.stop(); this.gate.hide(); this.lilies.length = 0; }
 
   /** Advances visuals and draws a frame. `run` is null on the menu. */
   frame(pose: Pose, run: Run | null, dt: number, aspect: number, dead = 0): void {
@@ -229,16 +254,17 @@ export class View {
     this.phase += dt * (under ? 8 + Math.abs(pose.vy) * 0.42 : 4.5) * (rush ? 1.4 : 1);
     this.pitch = ease(this.pitch, Math.atan2(pose.vy, Math.max(12, pose.speed) * 0.92), 14, dt); this.roll = ease(this.roll, THREE.MathUtils.clamp(-pose.vx * 0.055, -1, 1), 9, dt); this.yaw = ease(this.yaw, THREE.MathUtils.clamp(-pose.vx * 0.032, -0.6, 0.6), 10, dt); this.bend = ease(this.bend, THREE.MathUtils.clamp(pose.vx * 0.09, -1.2, 1.2), 7, dt);
     this.finSpread = ease(this.finSpread, pose.air ? 0.34 : pose.vy < -4 ? -0.5 : 0, 8, dt); this.gold = ease(this.gold, rush ? 1 : 0, 6, dt); this.hurt = Math.max(0, this.hurt - dt * 2.2);
-    if (this.spin > 0) this.spin = Math.max(0, this.spin - this.spinRate * dt);
-    const h = this.hero.mesh; h.position.set(pose.x, hy, -s); h.rotation.set(this.pitch, this.yaw, this.roll + this.spin, 'YXZ'); h.scale.setScalar(1.02);
+    const wind = (a: number, rate: number): number => { const q = a - rate * dt; return q * rate <= 0 ? 0 : q; }; this.spin = wind(this.spin, this.spinRate); this.flip = wind(this.flip, this.flipRate);
+    const whirl = (a: number): number => { const k = Math.abs(a) / TAU; return Math.sign(a) * TAU * k * k * (3 - 2 * k); };
+    const h = this.hero.mesh; h.position.set(pose.x, hy, -s); h.rotation.set(this.pitch - whirl(this.flip), this.yaw, this.roll + whirl(this.spin), 'YXZ'); h.scale.setScalar(1.02);
     if (dead > 0) { h.rotation.z += dead * 5; h.position.y -= dead * dead * 1.5; }
     (this.hero.u['uAnim']!.value as THREE.Vector4).set(this.phase, pose.air ? 0.5 : 1, this.bend, this.finSpread);
     this.blink -= dt; if (this.blink < -0.14) this.blink = 1.5 + Math.random() * 3; this.hero.u['uBlink']!.value = this.blink < 0 ? 1 : 0;
-    const safe = run ? run.safe : 0; this.hero.u['uFlash']!.value = this.hurt * 0.55; this.hero.u['uGold']!.value = this.gold; h.visible = !(safe > 0 && !rush && !dead && Math.sin(this.time * 34) > 0.55); U.uHero.value.copy(h.position); U.uRush.value = this.gold;
+    const safe = run ? run.safe : 0; this.hero.u['uFlash']!.value = this.hurt * 0.55; this.hero.u['uGold']!.value = Math.max(this.gold, this.burn); h.visible = !(safe > 0 && !rush && !dead && Math.sin(this.time * 34) > 0.55); U.uHero.value.copy(h.position); U.uRush.value = this.gold;
     this.hist.unshift({ x: pose.x, y: hy, s, vx: pose.vx, vy: pose.vy, t: this.time }); while (this.hist.length > 240 || (this.hist.length > 2 && this.hist[0]!.t - this.hist[this.hist.length - 1]!.t > 2.2)) this.hist.pop();
     // pod
     this.pod.begin(); this.pod.u['uGold']!.value = this.gold; this.podShown = run ? run.pod : 3; this.podPop = Math.max(0, this.podPop - dt * 2.2);
-    for (let i = 0; i < this.podShown; i++) { const f = this.follower(i); if (!f) break; const pop = i === this.podShown - 1 ? 1 + Math.sin(this.podPop * Math.PI) * 0.8 : 1; this.E.set(Math.atan2(f.vy, Math.max(12, pose.speed) * 0.92), THREE.MathUtils.clamp(-f.vx * 0.03, -0.5, 0.5), THREE.MathUtils.clamp(-f.vx * 0.05, -0.9, 0.9) + (this.spin > 0 ? this.spin : 0)); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(f.x, f.y, -f.s), this.Q, this.Sc.setScalar(0.37 * pop * (run ? 0.55 + 0.45 * this.clear(f.x, f.y, -f.s) : 1))), i, this.phase * 1.25 + i * 1.7, 1, 0, f.y > 0 ? 0.3 : 0); }
+    for (let i = 0; i < this.podShown; i++) { const f = this.follower(i); if (!f) break; const pop = i === this.podShown - 1 ? 1 + Math.sin(this.podPop * Math.PI) * 0.8 : 1; this.E.set(Math.atan2(f.vy, Math.max(12, pose.speed) * 0.92), THREE.MathUtils.clamp(-f.vx * 0.03, -0.5, 0.5), THREE.MathUtils.clamp(-f.vx * 0.05, -0.9, 0.9) + whirl(this.spin)); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(f.x, f.y, -f.s), this.Q, this.Sc.setScalar(0.37 * pop * (run ? 0.55 + 0.45 * this.clear(f.x, f.y, -f.s) : 1))), i, this.phase * 1.25 + i * 1.7, 1, 0, f.y > 0 ? 0.3 : 0); }
     for (const l of this.lostPod) { l.t += dt; l.vy -= 18 * dt; l.x += l.vx * dt; l.y += l.vy * dt; l.z += l.vz * dt; this.E.set(l.t * 7 + l.a, l.a, l.t * 5); this.Q.setFromEuler(this.E); this.pod.add(this.M.compose(this.V.set(l.x, l.y, l.z), this.Q, this.Sc.setScalar(0.4 * Math.max(0, 1 - l.t / 1.5) * this.clear(l.x, l.y, l.z))), l.c, l.t * 20, 1, 0, 0.4); } this.lostPod = this.lostPod.filter((l) => l.t < 1.5);
     // world
     for (const x of this.batches.values()) x.begin();
@@ -252,12 +278,18 @@ export class View {
       const twin = FAR_TWIN[d.m] && far - r * 0.5 > (small ? 24 : d.m === 'island' || d.m === 'bigberg' ? 80 : 45) * nearK;
       this.batches.get(twin ? `${d.m}~` : d.m)!.add(m, d.c.r, d.c.g, d.c.b, d.g);
     }
+    this.whirls.begin(); this.geysers.begin(); for (const l of this.lilies) l.t += dt; this.lilies = this.lilies.filter((l) => l.t < 2);
     const nb = run ? this.items(run.course.items, s, t) : 0; this.bubbles.count = nb; this.bubbles.visible = nb > 0; this.bubbles.instanceMatrix.needsUpdate = true;
+    this.whirls.end(); this.geysers.end();
+    if (this.serpent.active) { this.serpent.update(s, pose.speed, !run || !run.coil, this.time, dt); if (this.serpent.active) this.batches.get('serpent')!.add(this.serpent.pose, 1, 1, 1, 1); }
+    const door = run?.gate; if (door && run) this.gate.show(run.offers(door), door.s, Run.lane(pose.x), pose.y, door.s - s, dt); else this.gate.hide();
+    this.shellPop = Math.max(0, this.shellPop - dt * 2.5); const shells = run ? run.shells : 0; this.shell.visible = !dead && (shells > 0 || this.shellPop > 0); if (this.shell.visible) this.shell.setMatrixAt(0, this.M.compose(this.V.set(pose.x, hy, -s), this.Q.identity(), this.Sc.setScalar(1.55 + this.shellPop * 2.2 + 0.05 * Math.sin(this.time * 5)))), (this.shell.instanceMatrix.needsUpdate = true);
+    this.burn = ease(this.burn, run?.comet ? 1 : 0, 9, dt); if (this.burn > 0.3 && Math.random() < dt * 90) this.particles.emit(P.spark, pose.x + (Math.random() - 0.5) * 1.2, hy + (Math.random() - 0.5) * 1.2, -s + 1, (Math.random() - 0.5) * 3, Math.random() * 3, 4, 0.34, 0.5, 1, 0.45 + Math.random() * 0.4, Math.random() * 0.8);
     this.life(s, this.time, b);
     if (this.whaleT >= 0) { const d = 4.6, k = (this.whaleT += dt) / d, z = -(this.whaleS + this.whaleT * 13), y = -13 + 50 * k * (1 - k) * 1.72; const vy = (50 * 1.72 * (1 - 2 * k)) / d; const was = this.whaleT - dt; const yw = -13 + 50 * (was / d) * (1 - was / d) * 1.72; if ((yw < 0) !== (y < 0)) { for (let i = 0; i < 4; i++) this.splashes.add(this.whaleX + (i - 1.5) * 2.4, z + (i % 2) * 3, this.time, 3.2); this.ring(this.whaleX, z, 3); } this.place('whale', this.whaleX, y, z, 1.15, Math.atan2(vy, 13) * 0.8, this.whaleX > 0 ? 0.35 : -0.35, k * 1.4 * Math.sign(this.whaleX), 1, 1, 1, b.glow); if (k >= 1) this.whaleT = -1; }
     for (const x of this.batches.values()) x.end(); this.pod.end();
     // ribbons
-    this.trailT += dt; if (this.trailT > 1 / 60) { this.trailT = 0; h.updateMatrixWorld(); const heads = [-1, 1, 0].map((k) => new THREE.Vector3(k * 1.55, 0.05 + (k ? this.finSpread * 0.35 : 0), k ? 0.4 : 1.5).applyMatrix4(h.matrixWorld)); const w = rush ? 0.34 : pose.air ? 0.055 : Math.abs(pose.vy) > 5 ? 0.045 : 0; this.trails.push(heads, [w, w, rush ? 0.6 : run && run.body.boost > 3 ? 0.16 : 0], this.cam.position, 0); }
+    this.trailT += dt; if (this.trailT > 1 / 60) { this.trailT = 0; h.updateMatrixWorld(); const heads = [-1, 1, 0].map((k) => new THREE.Vector3(k * 1.55, 0.05 + (k ? this.finSpread * 0.35 : 0), k ? 0.4 : 1.5).applyMatrix4(h.matrixWorld)); const w = rush || this.burn > 0.4 ? 0.34 : this.spin || this.flip ? 0.16 : pose.air ? 0.055 : Math.abs(pose.vy) > 5 ? 0.045 : 0; this.trails.push(heads, [w, w, rush ? 0.6 : run && run.body.boost > 3 ? 0.16 : 0], this.cam.position, 0); }
     if (under && Math.random() < dt * 26) this.particles.emit(P.bubble, pose.x + (Math.random() - 0.5), hy, -s + 1.2, 0, 0, -6, 0.04 + Math.random() * 0.08, 1.2);
     if (Math.abs(pose.y) < 0.7 && !pose.air) { for (let i = 0; i < 2; i++) if (Math.random() < dt * 60) { const k = Math.random() < 0.5 ? -1 : 1; this.particles.emit(P.drop, pose.x + k * 0.5, 0.15, -s - 0.4, k * (2 + Math.random() * 3), 2.4 + Math.random() * 2.6, -pose.speed * 0.6, 0.04 + Math.random() * 0.06, 0.6); } if (Math.random() < dt * 5) this.ring(pose.x, -s + 1, 0.22); }
     if (rush && Math.random() < dt * 50) { const c = BABY_COLOURS[(Math.random() * 12) | 0]!; this.particles.emit(P.star, pose.x + (Math.random() - 0.5) * 2, hy + (Math.random() - 0.5) * 2, -s + 1, 0, 0, -8, 0.45, 0.6, c.r, c.g, c.b); }

@@ -1,8 +1,9 @@
 import './style.css';
 import { Bot, SKILLS } from './core/bot';
 import { biomeAt, BIOME_LENGTH } from './core/course';
+import { boonInfo } from './core/boons';
 import { cruise } from './core/physics';
-import { Run, RUSH_TIME, type GameEvent } from './core/run';
+import { Run, type GameEvent } from './core/run';
 import { buzz, Sound } from './audio';
 import { BIOME_LIST } from './render/biomes';
 import { SKINS } from './render/kin';
@@ -25,7 +26,7 @@ const ui = new Ui(save, {
   pause: () => { if (state === 'play') { state = 'paused'; ui.paused(); sound.suspend(true); } },
   resume: () => { state = 'play'; sound.suspend(false); ui.play(); input.lift(); },
   home: () => { sound.suspend(false); run = null; state = 'menu'; sound.heat = 0; sound.tune = 0; sound.rush = false; view.reset(); ui.menu(); },
-  revive: () => { if (!run || save.pearls < REVIVE_COST) return; save.pearls -= REVIVE_COST; store(save); run.revive(); state = 'play'; ui.play(); input.lift(); },
+  revive: () => { if (!run || save.pearls < REVIVE_COST) return; save.pearls -= REVIVE_COST; store(save); run.revive(); state = 'play'; ui.play(); ui.boons(run.boons, run.shells); input.lift(); },
   buy: (id) => { const k = SKINS.find((s) => s.id === id)!; if (!save.skins.includes(id)) { if (save.pearls < k.cost) { view.wear(k); return; } save.pearls -= k.cost; save.skins.push(id); sound.coin(); } save.skin = id; view.wear(k); store(save); },
   unpreview: () => view.wear(SKINS.find((s) => s.id === save.skin)!),
   set: (s) => { Object.assign(save.settings, s); store(save); sound.apply(save.settings.sound, save.settings.music); view.calm = save.settings.calm; if (s.quality) setQuality(); },
@@ -46,21 +47,29 @@ function finish(): void {
   const best = end.score > save.best; if (best) save.best = end.score; save.runs++;
   if (daily) { const t = today(); if (save.daily.day !== t) save.daily = { day: t, best: 0 }; save.daily.best = Math.max(save.daily.best, end.score); }
   const goals = run.revived ? [] : settle(save, st, end); store(save); state = 'over'; sound.heat = 0.1; sound.rush = false;
-  ui.over({ score: end.score, best, metres: end.metres, pearls: st.pearls, pod: st.maxPod, rings: st.rings, perfect: st.perfect, place: BIOME_LIST[end.biome % 4]!.name, goals, canRevive: !run.revived && save.pearls >= REVIVE_COST, daily });
+  ui.over({ score: end.score, best, metres: end.metres, pearls: st.pearls, pod: st.maxPod, rings: st.rings, perfect: st.perfect, place: BIOME_LIST[end.biome % 4]!.name, goals, short: save.best - end.score, boons: run.boons, canRevive: !run.revived && save.pearls >= REVIVE_COST, daily });
 }
 
-// ---- one-thumb input: touch to dive, slide to steer, let go to leap
+// ---- one-thumb input: touch to dive, slide to steer, let go to leap, flick in the air for tricks
+function flick(x: number, y: number, reach: number): void {
+  const now = performance.now(), dx = x - input.fx, dy = y - input.fy;
+  if (run && state === 'play' && run.body.air) {
+    if (dy < -reach * 0.07 && -dy > Math.abs(dx) * 1.2) { if (run.trick('up')) { run.release(); input.ft = 0; } input.slideAt = now; }
+    else if (Math.abs(dx) > reach * 0.11 && Math.abs(dx) > Math.abs(dy) && run.trick(dx > 0 ? 'right' : 'left')) input.ft = 0;
+  }
+  if (now - input.ft > 120) { input.fx = x; input.fy = y; input.ft = now; }
+}
 const input = {
-  id: -1, x0: 0, t0: 0, lastX: 0, slideAt: -9, keys: new Set<string>(),
+  id: -1, fx: 0, fy: 0, ft: 0, x0: 0, t0: 0, lastX: 0, slideAt: -9, keys: new Set<string>(),
   lift(): void { this.id = -1; this.keys.clear(); run?.release(); if (run) run.glide = false; },
 };
-canvas.addEventListener('pointerdown', (e) => { sound.unlock(); if (state !== 'play' || !run || input.id >= 0) return; input.id = e.pointerId; try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ } input.x0 = input.lastX = e.clientX; input.t0 = run.targetX; run.press(); });
-addEventListener('pointermove', (e) => { if (e.pointerId !== input.id || !run) return; const reach = Math.min(innerWidth, 520); run.targetX = Math.max(-6.4, Math.min(6.4, input.t0 + ((e.clientX - input.x0) / reach) * 17)); if (Math.abs(run.targetX) >= 6.4) { input.x0 = e.clientX; input.t0 = run.targetX; } if (Math.abs(e.clientX - input.lastX) > reach * 0.012) { input.slideAt = performance.now(); input.lastX = e.clientX; } });
+canvas.addEventListener('pointerdown', (e) => { sound.unlock(); if (state !== 'play' || !run || input.id >= 0) return; input.id = e.pointerId; input.fx = e.clientX; input.fy = e.clientY; input.ft = performance.now(); try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ } input.x0 = input.lastX = e.clientX; input.t0 = run.targetX; run.press(); });
+addEventListener('pointermove', (e) => { if (e.pointerId !== input.id || !run) return; const reach = Math.min(innerWidth, 520); flick(e.clientX, e.clientY, reach); run.targetX = Math.max(-6.4, Math.min(6.4, input.t0 + ((e.clientX - input.x0) / reach) * 17)); if (Math.abs(run.targetX) >= 6.4) { input.x0 = e.clientX; input.t0 = run.targetX; } if (Math.abs(e.clientX - input.lastX) > reach * 0.012) { input.slideAt = performance.now(); input.lastX = e.clientX; } });
 for (const n of ['pointerup', 'pointercancel'] as const) addEventListener(n, (e) => { if (e.pointerId === input.id) { input.id = -1; run?.release(); } });
 addEventListener('keydown', (e) => {
   if (e.repeat) return; const k = e.key;
   if (k === 'Escape' || k === 'p') { if (state === 'play') document.getElementById('pause')!.click(); else if (state === 'paused') document.querySelector<HTMLElement>('[data-do=resume]')?.click(); return; }
-  if (state === 'play' && run) { if ([' ', 'ArrowDown', 's'].includes(k)) { e.preventDefault(); run.press(); } input.keys.add(k); }
+  if (state === 'play' && run) { if ([' ', 'ArrowDown', 's'].includes(k)) { e.preventDefault(); run.press(); } if (['ArrowUp', 'w'].includes(k)) run.trick('up'); if (['ArrowLeft', 'a'].includes(k)) run.trick('left'); if (['ArrowRight', 'd'].includes(k)) run.trick('right'); input.keys.add(k); }
   else if ((k === ' ' || k === 'Enter') && (state === 'menu' || state === 'over') && document.activeElement === document.body) document.querySelector<HTMLElement>('#sheet .big')?.click();
 });
 addEventListener('keyup', (e) => { input.keys.delete(e.key); if ([' ', 'ArrowDown', 's'].includes(e.key)) run?.release(); });
@@ -77,9 +86,11 @@ function coach(dt: number): void {
   else if (!learned('leap')) { ui.hint(run.hold ? 'Now let go to leap' : 'Hold to dive, let go to leap'); if (b.air && b.y > 2.5) { learn('leap'); moved = 0; } }
   else if (!learned('steer')) { ui.hint('Slide your thumb to steer'); if (moved > 9) learn('steer'); }
   else if (!learned('perfect')) { if (run.stats.perfect > 0) learn('perfect'); else if (b.air && b.vy < 0 && b.airTime > 0.4 && run.body.s > 260) ui.hint('Touch right as you hit the water'); else if (!b.air) ui.hint(null); }
+  else if (!learned('flick')) { if (run.stats.tricks > 0) learn('flick'); else ui.hint(b.air && b.airTime > 0.15 && b.y > 1.5 ? 'Flick up to flutter higher' : null); }
   else ui.hint(null);
 }
 
+const ROLLS = ['', 'Nice', 'Double', 'Triple', 'Wild'];
 const PRAISE = ['Perfect dive', 'Perfect x2', 'Perfect x3', 'Unreal x4', 'Mythic x'];
 function react(e: GameEvent): void {
   view.on(e, run!); const h = save.settings.haptics;
@@ -89,8 +100,18 @@ function react(e: GameEvent): void {
     case 'rescue': sound.rescue(); buzz(h, [14, 30, 14]); ui.pop(e.pod >= 12 ? 'Full pod!' : `Pod of ${e.pod}`, 'pink'); break;
     case 'near': sound.near(); ui.pop('Close!', ''); break;
     case 'smash': sound.smash(); buzz(h, 25); break;
-    case 'perfect': sound.perfect(e.streak); buzz(h, 22); slow = Math.max(slow, 0.05); ui.pop(e.streak < 5 ? PRAISE[e.streak - 1]! : PRAISE[4]! + e.streak, 'hot'); break;
+    case 'perfect': sound.perfect(e.streak); buzz(h, 22); slow = Math.max(slow, 0.05); ui.pop(e.tricks > 1 ? `${ROLLS[Math.min(4, e.tricks)]} trick dive` : e.streak < 5 ? PRAISE[e.streak - 1]! : PRAISE[4]! + e.streak, 'hot'); break;
     case 'hit': sound.hit(); buzz(h, [60, 40, 60]); slow = 0.16; if (run!.pod > 0 || e.lost) ui.pop(e.lost === 1 ? 'Lost one!' : `Lost ${e.lost}!`, 'bad'); break;
+    case 'trick': sound.trick(e.n); buzz(h, 8); if (e.kind === 'up') ui.pop('Flutter', 'small'); break;
+    case 'whirl': sound.whirl(e.n); buzz(h, 6); break;
+    case 'geyser': sound.geyser(); buzz(h, [30, 20, 50]); ui.pop('Skyward!', 'hot'); break;
+    case 'bell': sound.bell(e.n); buzz(h, [18, 20, 10]); if (e.n > 1) ui.pop(`Bounce x${e.n}`, 'pink'); break;
+    case 'plate': sound.crack(); buzz(h, 28); slow = Math.max(slow, 0.04); break;
+    case 'boon': { const i = boonInfo(e.boon); sound.boon(); buzz(h, [15, 25, 40]); ui.pop(e.level > 1 ? `${i.name} ${e.level}` : i.name, 'huge'); ui.boons(run!.boons, run!.shells); break; }
+    case 'shield': sound.shield(); buzz(h, 45); slow = 0.12; ui.pop('Shell held!', 'aqua'); ui.boons(run!.boons, run!.shells); break;
+    case 'coil': sound.roar(); buzz(h, [80, 40, 120]); ui.place('The Great Serpent', 'Gather its stars to befriend it'); ui.stars(0); break;
+    case 'star': sound.star(e.got); buzz(h, 20); slow = Math.max(slow, 0.05); ui.stars(e.got); break;
+    case 'coilEnd': ui.stars(-1); if (e.bond) { sound.roar(); sound.ring(); buzz(h, [40, 30, 90]); ui.pop('Serpent befriended!', 'aqua'); } else ui.pop('It swims away', ''); break;
     case 'rush': sound.rushStart(); sound.rush = true; buzz(h, [20, 20, 60]); ui.pop('Tide Rush!', 'huge'); break;
     case 'rushEnd': sound.rush = false; break;
     case 'out': sound.out(Math.min(1, e.vy / 14)); break;
@@ -112,15 +133,18 @@ function govern(ms: number): void {
 }
 
 const pose: Pose = { x: 0, y: -0.2, s: 40, vx: 0, vy: 0, speed: 12, air: false };
-let clock = 0;
+let clock = 0, thick = 1;
 function advance(dt: number): void {
   if (!(dt > 0)) return;
-  let sim = dt; if (slow > 0) { slow -= dt; if (!save.settings.calm) sim *= 0.25; }
+  let sim = dt; const door = state === 'play' && run ? run.gate : null, away = door && run ? door.s - run.body.s : 99;
+  thick += ((away < 60 ? 0.6 : 1) - thick) * (1 - Math.exp(-7 * dt)); if (state === 'play') sim *= thick; // time thickens while you choose
+  if (slow > 0) { slow -= dt; if (!save.settings.calm) sim *= 0.25; }
   if (run && (state === 'play' || state === 'dying')) {
     if (state === 'play') {
       bot?.update(); if (!bot) { const k = input.keys, d = (k.has('ArrowRight') || k.has('d') ? 1 : 0) - (k.has('ArrowLeft') || k.has('a') ? 1 : 0); if (d) run.targetX = Math.max(-6.4, Math.min(6.4, run.body.x + d * 3.4)); run.glide = performance.now() - input.slideAt < 170; }
       run.step(sim); const ev = run.events.splice(0); for (const e of ev) react(e); coach(dt);
-      ui.update(run.score, run.mult, run.stats.pearls, run.flow, run.rush / RUSH_TIME);
+      ui.update(run.score, run.mult, run.stats.pearls, run.flow, run.rush / run.rushTime);
+      const g = run.gate; ui.gate(g && g.s - run.body.s < 82 ? run.offers(g) : null, Run.lane(run.body.x), run);
       sound.heat = Math.min(1, 0.25 + run.body.s / 1800 + run.pod * 0.04); sound.depth(run.body.y);
     }
     const b = run.body; if (state === 'dying') { dying += dt; if (dying > 1.15) finish(); }

@@ -16,10 +16,13 @@ OUT = os.path.join(HERE, "..", "public", "assets", "kit.json")
 TAU = 2 * math.pi
 R = rng.random
 KIT = {}
+ONLY = set(filter(None, os.environ.get("ONLY", "").split(",")))  # rebuild a few models and merge them into the pack
 
 
 def asset(name, crease=180, ao=True, ground=None, rays=48, reach=None):
     def deco(fn):
+        if ONLY and name not in ONLY:
+            return fn
         g = fn()
         a = bake_ao(g, rays=rays, ground=ground, reach=reach) if ao else np.ones(len(g.v))
         KIT[name] = split_normals(g, a, crease)
@@ -619,9 +622,103 @@ def _():
     g = fishy(pr, 1.0, .9, 6, lambda v, n: mix((1, 1, 1), (.25, .28, .38), ss(1.0, 1.35, np.abs(v[:, 0]))), f, 7); g.s = np.abs(g.v[:, 0]); g.g[:] = .1; return g
 
 
+def tint(g, root, tip, glow=0.0):
+    """Turns a fin's root-to-tip gradient into colour."""
+    k = g.c[:, 2]; g.c = mix(hexc(root), hexc(tip), k ** .8); g.g = glow * k ** 2; return g
+
+
+@asset("serpent", rays=28, reach=2.2)
+def _():  # the great serpent's head, 7 m long, facing -Z; the neck joins a 1.5 m tube at z = 3
+    z = [3.2, 2.2, 1.2, .3, -.5, -1.3, -2.1, -2.9, -3.6, -4.15, -4.45]
+    w = [1.50, 1.52, 1.62, 1.86, 1.92, 1.62, 1.22, 1.04, .98, .74, .22]
+    h = [1.50, 1.50, 1.52, 1.60, 1.48, 1.18, .86, .68, .62, .44, .14]
+    y = [0, .02, .08, .20, .28, .26, .16, .08, .08, .06, .02]
+    t = np.linspace(3.2, -4.45, 44); I = lambda q: np.interp(-t, -np.array(z), q)
+    W, H, Y = (np.convolve(np.pad(I(q), 2, mode="edge"), np.ones(5) / 5, "valid") for q in (w, h, y)); W[-1] = .1; H[-1] = .06
+    a = -np.linspace(0, TAU, 34, endpoint=False)
+    def lower(zz): return 1 - .52 * ss(-.6, -2.2, zz)  # flat palate where the jaw opens
+    skull = grid([[(W[i] * math.cos(q), Y[i] + H[i] * (math.sin(q) if math.sin(q) > 0 else lower(t[i]) * math.sin(q)), t[i]) for q in a] for i in range(len(t))], cap1=True)
+    def brow(v):
+        r = np.exp(-((np.abs(v[:, 0]) - 1.15) ** 2 / .16 + (v[:, 2] + 1.2) ** 2 / .55)) * (v[:, 1] > .5) * .42
+        n = np.exp(-((np.abs(v[:, 0]) - .42) ** 2 / .05 + (v[:, 2] + 4.0) ** 2 / .06)) * (v[:, 1] > .1) * .20
+        return r + n + (np.abs(np.sin(v[:, 2] * 5 + np.cos(np.arctan2(v[:, 1], v[:, 0]) * 7))) - .6) * .035 * ss(-.2, 1.2, v[:, 2])
+    skull.displace(brow)
+    def hide(v, n):
+        c = mix(hexc("#ffe7bd"), hexc("#12a0ae"), ss(-.55, .05, n[:, 1] + .08 * np.sin(v[:, 2] * 6)))
+        c = mix(c, hexc("#4a2bb8"), ss(.35, .95, n[:, 1]) * .85)
+        return mix(c, hexc("#ffd75a"), ss(.80, .97, np.sin(v[:, 2] * 4.2 + np.abs(v[:, 0]) * 2.6)) * ss(.1, .4, n[:, 1]) * ss(-3.4, -2.2, v[:, 2]))
+    skull.paint(hide); skull.g = .55 * ss(.80, .97, np.sin(skull.v[:, 2] * 4.2 + np.abs(skull.v[:, 0]) * 2.6)) * (skull.v[:, 1] > .5)
+    parts = [skull]
+    u = np.linspace(0, 1, 18); jw = np.interp(u, [0, .3, .7, .92, 1], [1.45, 1.12, .84, .60, .10]); jh = np.interp(u, [0, .3, .8, 1], [.62, .46, .32, .08])
+    jaw = grid([[(jw[i] * math.cos(q), -.62 - .55 * u[i] + jh[i] * math.sin(q) * (1 if math.sin(q) < 0 else .35), .2 - 4.0 * u[i]) for q in a] for i in range(18)], cap0=True, cap1=True)
+    jaw.paint(lambda v, n: mix(hexc("#ffe7bd"), hexc("#e8527a"), ss(.3, .8, n[:, 1]))); parts.append(jaw)
+    for s in (-1, 1):
+        e = ico(3, .46); d = e.v / .46; look = np.array([s * .80, .22, -.56]); look /= np.linalg.norm(look); k = d @ look; side = np.abs(d @ np.cross(look, [0, 1, 0]))
+        c = mix((1, .93, .70), hexc("#ffb300"), ss(.45, .55, k)); c = mix(c, (.02, .01, .05), ss(.05, .0, side - .20 * np.sqrt(np.clip(1 - (1 - k) * 2.2, 0, 1))) * (k > .5)); e.c = c; e.g = .75 * ss(.45, .6, k) * (c[:, 0] > .3)
+        parts.append(e.move(s * 1.36, .84, -1.42))
+        # antlers of living gold
+        for path, r in [([(s * .75, 1.35, -.1), (s * 1.2, 2.3, .7), (s * 1.9, 3.1, 1.9), (s * 2.1, 4.2, 3.0)], .26), ([(s * 1.35, 2.45, .95), (s * 2.3, 2.9, .9), (s * 2.9, 3.7, 1.1)], .16), ([(s * 1.85, 3.1, 1.85), (s * 2.9, 3.4, 2.2), (s * 3.5, 4.2, 2.6)], .13)]:
+            f = bez(*path); n = 14; g = tube([f(q) for q in np.linspace(0, 1, n)], np.linspace(r, .03, n), 8); q = np.linalg.norm(g.v - np.array(path[0]), axis=1); g.c = mix(hexc("#b8741a"), hexc("#fff0a0"), ss(0, 3.2, q)); g.g = .8 * ss(.8, 3.4, q); parts.append(g)
+        # mane: great feathered fins sweeping back
+        for k, (ang, ln) in enumerate([(1.25, 3.6), (.82, 4.6), (.38, 5.2), (-.08, 4.4), (-.5, 3.0)]):
+            c, q = math.cos(ang), math.sin(ang); b = np.array([s * 1.5 * c, .15 + 1.4 * q, .1 + .28 * k]); d = np.array([s * c * .80, q * .80 + .05, .72]) * ln
+            f = fin(bez(b, b + d * .5 + [0, .5, -.5], b + d + [0, .1, .4]), bez(b + [0, 0, 1.3], b + d * .45 + [0, -.2, 1.3], b + d + [0, 0, .6]), (-s * q, c, 0), .16, 14, 7)
+            tint(f, ["#7a2be0", "#e0318c"][k % 2], ["#ff7ad0", "#ffc23d"][k % 2], .9); f.s = np.linspace(0, 1, 14).repeat(12).tolist() + [0, 1]; f.s = np.array(f.s) ** 2; parts.append(f)
+        # whiskers
+        n = 22; q = np.linspace(0, 1, n); p = np.stack([s * (.7 + 2.6 * np.sin(q * 2.0)), -.05 + .9 * np.sin(q * 4.2), -3.8 + 7.5 * q ** 1.3], 1); g = tube(p, np.linspace(.13, .02, n), 6); k = (g.v[:, 2] + 3.8) / 7.5; g.c = mix(hexc("#ffd75a"), hexc("#ff6fc0"), k); g.g = .5 * np.clip(k, 0, 1); g.s = np.clip(k, 0, 1) ** 1.5; parts.append(g)
+        for zz in (-3.7, -3.0, -2.3):  # friendly little teeth
+            f = lathe([(.02, -.34), (.10, 0)], 7).move(s * (.70 + (zz + 3.7) * .16), -.28, zz); f.c[:] = (1, .97, .88); parts.append(f)
+    parts.append(tint(fin(bez((0, 1.6, -1.0), (0, 3.4, .2), (0, 3.8, 3.0)), bez((0, 1.4, 2.6), (0, 1.9, 2.8), (0, 3.8, 3.3)), (1, 0, 0), .16, 16, 7), "#7a2be0", "#ff7ad0", .9))
+    return join(*parts)
+
+
+@asset("star", crease=40, rays=16)
+def _():
+    n = 10; v = [(0, 0, .42), (0, 0, -.42)]
+    for i in range(n):
+        q = i * TAU / n + math.pi / 2; r = 1.15 if i % 2 == 0 else .56; v.append((r * math.cos(q), r * math.sin(q), 0))
+    f = [(0, 2 + i, 2 + (i + 1) % n) for i in range(n)] + [(1, 2 + (i + 1) % n, 2 + i) for i in range(n)]
+    g = Geo(v, f); g.c[:] = hexc("#ffd23f"); g.g[:] = .55; return g
+
+
+@asset("lily", rays=20, reach=1.2)
+def _():  # floating flower you can bounce on, 2.6 m across the petals
+    parts = []; pad = lathe([(.02, .10), (.8, .12), (1.5, .05), (1.75, .16), (1.72, .02), (1.2, -.18), (.02, -.24)], 40); pad.paint(lambda v, n: mix(hexc("#0fd08a"), hexc("#b8ff6a"), ss(.9, 1.7, np.hypot(v[:, 0], v[:, 2])))); pad.g = .35 * ss(1.3, 1.75, np.hypot(pad.v[:, 0], pad.v[:, 2])); parts.append(pad)
+    for ring, (m, r0, r1, up) in enumerate([(12, 1.1, 2.75, .55), (10, .8, 1.95, .95), (8, .45, 1.2, 1.05)]):
+        for i in range(m):
+            q = (i + ring * .5) * TAU / m; f = fin(bez((r0, .08, -.10), ((r0 + r1) / 2, .10, -.58), (r1, up, 0)), bez((r0, .08, .10), ((r0 + r1) / 2, .10, .58), (r1, up, .03)), (0, 1, 0), .05, 9, 6)
+            tint(f, ["#ff4fa0", "#ff7a3d", "#ffd23f"][ring], ["#ffd0f0", "#ffe08a", "#fffbe0"][ring], .7).rot("y", q); parts.append(f)
+    c = ico(2, .36).move(0, .22, 0); c.c[:] = (1, .9, .35); c.g[:] = 1; parts.append(c)
+    return join(*parts)
+
+
+@asset("plate", crease=35, rays=16)
+def _():  # a pane of sea ice, etched with a frost star
+    n = 14; rad = 2.45 + .32 * R(n); q = np.linspace(0, TAU, n, endpoint=False); parts = []
+    top = [(rad[i] * math.cos(-q[i]), .13, rad[i] * math.sin(-q[i])) for i in range(n)]; inner = [(p[0] * .82, .20, p[2] * .82) for p in top]; low = [(p[0] * .93, -.16, p[2] * .93) for p in top]
+    g = grid([low, top, inner], cap0=True, cap1=True); k = np.hypot(g.v[:, 0], g.v[:, 2]) / 2.6; g.c = mix((.62, .88, 1), (.96, .99, 1), ss(.6, 1, k)); g.g = .35 * ss(.8, 1, k); parts.append(g)
+    for i in range(6):
+        a = i * TAU / 6
+        for at, ln, turn in [(0, 1.7, 0), (.7, .6, .9), (.7, .6, -.9), (1.15, .42, .9), (1.15, .42, -.9)]:
+            b = np.array([math.cos(a), 0, math.sin(a)]) * at + [0, .21, 0]; d = np.array([math.cos(a + turn), 0, math.sin(a + turn)]) * ln
+            w = tube([b, b + d * .5, b + d], [.055, .045, .01], 5); w.c[:] = (.55, .95, 1); w.g[:] = .9; parts.append(w)
+    return join(*parts)
+
+
 # ------------------------------------------------------------------ pack
 def pack():
     blob, meta = bytearray(), {}
+    if ONLY:
+        old = json.load(open(OUT)); raw = base64.b64decode(old["data"])
+        for name, m in old["meshes"].items():
+            if name in KIT:
+                continue
+            m = dict(m)
+            for key, size in (("pos", m["n"] * 8), ("nor", m["n"] * 4), ("col", m["n"] * 4), ("ext2", m["n"] * 4), ("idx", m["i"] * 2)):
+                while len(blob) % 4:
+                    blob.append(0)
+                o = len(blob); blob.extend(raw[m[key]:m[key] + size]); m[key] = o
+            meta[name] = m
     def put(a):
         while len(blob) % 4:
             blob.append(0)

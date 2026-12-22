@@ -1,3 +1,5 @@
+import { glyph } from './boonart';
+import { BOONS, boonInfo, type Boon } from './core/boons';
 import { SKINS } from './render/kin';
 import { goalView, startPod, type Save, type Settings } from './save';
 
@@ -12,7 +14,7 @@ const ICON = {
 const PEARL = '<i class="pearl"></i>';
 const fmt = (n: number): string => Math.floor(n).toLocaleString('en');
 export interface Handlers { play(daily: boolean): void; pause(): void; resume(): void; home(): void; again(): void; revive(): void; buy(id: string): void; unpreview(): void; set(s: Partial<Settings>): void; click(): void }
-export interface Result { score: number; best: boolean; metres: number; pearls: number; pod: number; rings: number; perfect: number; place: string; goals: { text: string; pay: number }[]; canRevive: boolean; daily: boolean }
+export interface Result { score: number; best: boolean; metres: number; pearls: number; pod: number; rings: number; perfect: number; place: string; goals: { text: string; pay: number }[]; short: number; boons: Partial<Record<Boon, number>>; canRevive: boolean; daily: boolean }
 export const REVIVE_COST = 100;
 
 export class Ui {
@@ -21,12 +23,12 @@ export class Ui {
   private q: Record<string, HTMLElement> = {}; private last: Record<string, string> = {};
   constructor(private save: Save, on: Handlers) {
     this.el = document.getElementById('ui')!;
-    this.el.innerHTML = `<div id="hud" hidden><div class="l"><div id="score">0</div><div class="row"><span id="mult">x2</span><span id="pearls">${PEARL}<b>0</b></span></div></div>
+    this.el.innerHTML = `<div id="hud" hidden><div class="l"><div id="score">0</div><div class="row"><span id="mult">x2</span><span id="pearls">${PEARL}<b>0</b></span></div><div id="boons"></div></div>
       <button id="pause" aria-label="Pause">${ICON.pause}</button><div id="flow"><i></i><em>Tide Rush</em></div></div>
-      <div id="pops" aria-live="off"></div><div id="title" hidden></div><div id="tip" hidden></div><div id="sheet" hidden></div>`;
+      <div id="stars" hidden></div><div id="gate" hidden></div><div id="pops" aria-live="off"></div><div id="title" hidden></div><div id="tip" hidden></div><div id="sheet" hidden></div>`;
     const g = (i: string): HTMLElement => document.getElementById(i)!;
     this.hud = g('hud'); this.sheet = g('sheet'); this.pops = g('pops'); this.tip = g('tip'); this.title = g('title');
-    for (const k of ['score', 'mult', 'pearls', 'flow']) this.q[k] = g(k);
+    for (const k of ['score', 'mult', 'pearls', 'flow', 'boons', 'stars', 'gate']) this.q[k] = g(k);
     g('pause').addEventListener('click', () => on.pause());
     this.sheet.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (!b || (b as HTMLButtonElement).disabled) return; on.click(); const [a, v] = b.dataset['do']!.split(':');
@@ -58,20 +60,29 @@ export class Ui {
   paused(): void { this.show('panel mid', `<h2>Paused</h2><button class="big" data-do="resume">Keep swimming</button><button class="soft" data-do="again">Start over</button><button class="soft" data-do="home">Home</button>`); }
   over(r: Result): void {
     this.hud.hidden = true; this.tip.hidden = true;
-    this.show('panel over', `<p class="where">${r.daily ? 'Daily tide, ' : ''}${fmt(r.metres)} m, ${r.place}</p><div class="total${r.best ? ' best' : ''}"><small>${r.best ? 'New best!' : 'Score'}</small><strong id="tot">0</strong></div>
+    this.show('panel over', `<p class="where">${r.daily ? 'Daily tide, ' : ''}${fmt(r.metres)} m, ${r.place}</p><div class="total${r.best ? ' best' : ''}"><small>${r.best ? 'New best!' : 'Score'}</small><strong id="tot">0</strong>${!r.best && r.short > 0 && r.short < r.score * 0.6 ? `<em>Only ${fmt(r.short)} short of your best</em>` : ''}</div>${Object.keys(r.boons).length ? `<div class="build">${this.chips(r.boons)}</div>` : ''}
       <div class="stats"><span>${PEARL}<b>${fmt(r.pearls)}</b>pearls</span><span><b>${r.pod}</b>biggest pod</span><span><b>${r.rings}</b>rings</span><span><b>${r.perfect}</b>perfect dives</span></div>
       ${r.goals.length ? `<ul class="won">${r.goals.map((g) => `<li>${g.text}<span>${PEARL}+${g.pay}</span></li>`).join('')}</ul>` : `<ul class="goals mini">${this.goalRows()}</ul>`}
       <button class="big" data-do="again">Again</button><div class="two">${r.canRevive ? `<button class="soft" data-do="revive">Second wind ${PEARL}${REVIVE_COST}</button>` : ''}<button class="soft" data-do="home">Home</button></div>`);
     const el = document.getElementById('tot')!, t0 = performance.now(); const tick = (): void => { if (!el.isConnected) return; const k = Math.min(1, (performance.now() - t0) / 900); el.textContent = fmt(r.score * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(tick); }; tick();
   }
-  play(): void { this.hide(); this.hud.hidden = false; this.last = {}; this.pops.innerHTML = ''; }
+  play(): void { this.hide(); this.hud.hidden = false; this.last = {}; this.pops.innerHTML = ''; this.q['boons']!.innerHTML = ''; this.stars(-1); this.q['gate']!.hidden = true; }
   private put(k: string, v: string, f: () => void): void { if (this.last[k] !== v) { this.last[k] = v; f(); } }
   update(score: number, mult: number, pearls: number, flow: number, rush: number): void {
-    this.put('score', fmt(score), () => (this.q['score']!.textContent = fmt(score)));
+    this.put('score', fmt(score), () => { const e = this.q['score']!; e.textContent = fmt(score); e.style.fontSize = score >= 1e5 ? 'clamp(24px,7.200vw,56px)' : score >= 1e4 ? 'clamp(28px,8.600vw,56px)' : ''; });
     this.put('mult', `x${mult}`, () => { const e = this.q['mult']!; e.textContent = `x${mult}`; e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); });
     this.put('pearls', `${pearls}`, () => (this.q['pearls']!.lastElementChild!.textContent = `${pearls}`));
     const w = Math.round((rush > 0 ? rush : flow) * 200) / 2; this.put('flow', `${w}${rush > 0}`, () => { const e = this.q['flow']!; (e.firstElementChild as HTMLElement).style.transform = `scaleX(${w / 100})`; e.classList.toggle('on', rush > 0); });
   }
+  /** Cards for the Tide Gate ahead, in the same order as its curtains. */
+  gate(offers: Boon[] | null, lane: number, run: { has(b: Boon): number }): void {
+    const g = this.q['gate']!; if (!offers) { if (!g.hidden) g.hidden = true; return; }
+    this.put('gate', offers.join(), () => { g.innerHTML = offers.map((b) => { const i = boonInfo(b), n = run.has(b); return `<div style="--c:${i.colour}"><i>${glyph(b)}</i><b>${i.name}</b><span>${i.line}</span><em>${'<u class="f"></u>'.repeat(n)}<u class="n"></u>${'<u></u>'.repeat(i.max - n - 1)}</em></div>`; }).join(''); this.last['lane'] = ''; });
+    g.hidden = false; this.put('lane', `${lane}`, () => [...g.children].forEach((c, k) => c.classList.toggle('on', k === lane)));
+  }
+  boons(have: Partial<Record<Boon, number>>, shells: number): void { this.q['boons']!.innerHTML = this.chips(have, shells); }
+  private chips(have: Partial<Record<Boon, number>>, shells = 9): string { return BOONS.filter((b) => have[b.id]).map((b) => { const n = b.id === 'shell' ? Math.min(shells, have[b.id]!) : have[b.id]!; return `<i class="${n ? '' : 'out'}" style="--c:${b.colour}" title="${b.name}">${glyph(b.id)}${n > 1 ? `<b>${n}</b>` : ''}</i>`; }).join(''); }
+  stars(got: number): void { const e = this.q['stars']!; e.hidden = got < 0; if (got >= 0) e.innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < got ? 'got' : ''}${i === got - 1 ? ' new' : ''}">${ICON.goal}</i>`).join(''); }
   pop(text: string, cls = ''): void { while (this.pops.childElementCount > 2) this.pops.firstElementChild!.remove(); const d = document.createElement('div'); d.className = cls; d.textContent = text; this.pops.append(d); setTimeout(() => d.remove(), 1000); }
   place(name: string, line: string): void { this.title.innerHTML = ''; const b = document.createElement('b'), s = document.createElement('span'); b.textContent = name; s.textContent = line; this.title.append(b, s); this.title.hidden = false; this.title.className = ''; void this.title.offsetWidth; this.title.className = 'go'; }
   hint(t: string | null): void { if (t === null) { this.tip.hidden = true; return; } if (this.tip.textContent !== t || this.tip.hidden) { this.tip.textContent = t; this.tip.hidden = false; } }

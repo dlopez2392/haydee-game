@@ -24,12 +24,23 @@ const ok = (n, c, x = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${n} ${x}`); 
   await touch('touchStart', 190, 500); s = await run(0.7); ok('holding dives', s.y < -3, `y=${s.y.toFixed(1)}`); await shot('3-dive');
   await touch('touchMove', 260, 500); s = await run(0.4); ok('sliding right steers right', s.x > 1, `x=${s.x.toFixed(1)}`);
   await touch('touchEnd'); let top = -9; for (let i = 0; i < 12; i++) { s = await run(0.1); top = Math.max(top, s.y); if (i === 7) await shot('4-leap'); } ok('letting go leaps out of the water', top > 2, `top=${top.toFixed(1)}`);
+  // tricks: keep an empty lane and play the gestures for real
+  const clearLane = () => p.evaluate(() => { for (const i of wk.run.course.items) if (i.kind !== 'gate') i.done = true; });
+  const leap = async () => { for (let i = 0; i < 40; i++) { const q = await p.evaluate(() => { wk.run.pod = 5; return { air: wk.run.body.air, y: wk.run.body.y }; }); if (!q.air) break; await run(0.1); } await clearLane(); await touch('touchStart', 190, 500); await run(0.8); await touch('touchEnd'); for (let i = 0; i < 40 && !(await p.evaluate(() => wk.run.body.air)); i++) await run(0.05); await run(0.2); };
+  const tricks = () => p.evaluate(() => wk.run.stats.tricks);
+  await leap(); let n0 = await tricks(); await touch('touchStart', 190, 500); await touch('touchMove', 190, 450); await run(0.1); await shot('4-flutter'); ok('flicking up flutters', (await tricks()) === n0 + 1); await touch('touchEnd');
+  await leap(); n0 = await tricks(); await touch('touchStart', 150, 500); await touch('touchMove', 215, 500); await run(0.15); await shot('4-roll'); ok('flicking sideways rolls', (await tricks()) === n0 + 1); await touch('touchEnd');
+  // the Tide Gate: cards appear, the lane under the kin lights up, and flying through grants it
+  for (let i = 0; i < 80 && !(await p.isVisible('#gate')); i++) { await clearLane(); await run(0.25); }
+  ok('a gate offers three powers', (await p.locator('#gate > div').count()) === 3); await touch('touchStart', 190, 500); await touch('touchMove', 290, 500); await run(0.8); await touch('touchEnd'); await shot('4-gate'); ok('steering right picks the right-hand card', (await p.getAttribute('#gate > div:nth-child(3)', 'class')) === 'on');
+  const want = await p.textContent('#gate > div:nth-child(3) b'); for (let i = 0; i < 40 && (await p.isVisible('#gate')); i++) { await clearLane(); await run(0.2); } ok('flying through it grants the power', (await p.getAttribute('#boons i', 'title')) === want, want); await run(0.1); await shot('4-power');
   await p.tap('#pause'); const a = (await run(0.2)).s; ok('pause stops the swim', (await run(0.5)).s === a); await shot('5-pause'); await p.tap('[data-do=resume]'); ok('resume carries on', (await run(0.3)).s > a);
   for (let i = 0; i < 200 && s.state !== 'over'; i++) s = await run(1); ok('an unattended run ends', s.state === 'over'); await p.waitForTimeout(1000); await shot('6-over');
   ok('best score is saved', await p.evaluate(() => JSON.parse(localStorage.getItem('wavekin.save')).best > 0));
   await p.tap('[data-do=again]'); s = await run(0.2); ok('again restarts at once', s.state === 'play' && s.s < 20);
   await p.setViewportSize({ width: 844, height: 390 }); await run(0.5); await shot('7-landscape');
-  await p.setViewportSize({ width: 320, height: 568 }); await p.tap('#pause'); await p.tap('[data-do=home]'); await run(0.2); await shot('8-small');
+  await p.setViewportSize({ width: 320, height: 568 }); await p.evaluate(() => { wk.start(false); wk.run.body.s = 245; wk.run.course.extend(505); wk.run.course.prune(280); }); await run(0.3); ok('gate cards fit a small phone', await p.evaluate(() => { const g = document.getElementById('gate'); return !g.hidden && [...g.children].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom < innerHeight * 0.45 && e.scrollWidth <= e.clientWidth + 1; }); })); await run(0.1); await shot('8-gate');
+  await p.tap('#pause'); await p.tap('[data-do=home]'); await run(0.2); await shot('8-small');
   ok('nothing overflows a small phone', await p.evaluate(() => [...document.querySelectorAll('#sheet button')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })));
   ok('no errors', errs.length === 0, errs.slice(0, 3).join(' | ')); await b.close(); process.exit(bad ? 1 : 0);
 })();

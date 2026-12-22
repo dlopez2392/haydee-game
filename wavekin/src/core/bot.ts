@@ -1,23 +1,27 @@
-import { HAZARDS, itemY } from './course';
+import { GATE_X, HAZARDS, itemY } from './course';
 import { LANE, RADIUS, stepBody } from './physics';
 import type { Run } from './run';
 
 /** How a bot plays. `delay` is reaction time, `slip` the chance per decision of doing something careless. */
-export interface Skill { delay: number; slip: number; greed: number; look: number }
+export interface Skill { delay: number; slip: number; greed: number; look: number; flair: number }
 export const SKILLS = {
-  novice: { delay: 0.34, slip: 0.2, greed: 0.7, look: 0.9 },
-  casual: { delay: 0.24, slip: 0.1, greed: 1, look: 1.15 },
-  expert: { delay: 0.08, slip: 0, greed: 1, look: 1.6 },
+  novice: { delay: 0.34, slip: 0.2, greed: 0.7, look: 0.9, flair: 0.002 },
+  casual: { delay: 0.24, slip: 0.1, greed: 1, look: 1.15, flair: 0.01 },
+  expert: { delay: 0.08, slip: 0, greed: 1, look: 1.6, flair: 0.03 },
 } satisfies Record<string, Skill>;
 
 /** Plays by imagining a few simple futures and taking the best one, a little late, like a person. */
 export class Bot {
   private queue: { at: number; hold: boolean; x: number }[] = [];
   private nextThink = 0;
+  private pick: number | null = null;
   constructor(private run: Run, private skill: Skill, private rnd: () => number) {}
 
   update(): void {
     const r = this.run;
+    const gate = r.gate;
+    if (gate && gate.s - r.body.s < 60) this.pick ??= Math.floor(this.rnd() * 3); else this.pick = null;
+    if (r.body.air && r.body.vy < 4 && this.rnd() < this.skill.flair) r.trick(this.rnd() < 0.35 ? 'up' : this.rnd() < 0.5 ? 'left' : 'right');
     if (r.time >= this.nextThink) {
       this.nextThink = r.time + 0.1;
       const p = this.rnd() < this.skill.slip ? { wait: this.rnd() * 0.5, dive: this.rnd(), x: (this.rnd() * 2 - 1) * LANE } : this.think();
@@ -25,7 +29,7 @@ export class Bot {
     }
     while (this.queue.length && this.queue[0]!.at <= r.time) {
       const q = this.queue.shift()!;
-      r.targetX = q.x;
+      r.targetX = this.pick === null ? q.x : (this.pick - 1) * GATE_X;
       if (q.hold) r.press(); else r.release();
     }
   }
@@ -52,7 +56,7 @@ export class Bot {
             if (HAZARDS.has(i.kind)) {
               const g = Math.hypot(i.kind === 'bar' ? Math.max(0, dx - i.half) : dx, i.kind === 'pillar' ? 0 : dy, i.s - b.s) - i.r - RADIUS;
               if (g < 0.35) { got.add(i.id); if (r.rush <= 0) v -= 60 * (1.4 - t / this.skill.look); }
-            } else if (Math.hypot(dx, dy) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += (i.kind === 'pearl' ? 1 : 6) * this.skill.greed; }
+            } else if (Math.hypot(dx, dy) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += (i.kind === 'pearl' ? 1 : i.kind === 'gate' ? 0 : i.kind === 'star' ? 12 : 6) * this.skill.greed; }
           }
         }
         if (v > top) { top = v; best = { wait, dive, x }; }

@@ -16,7 +16,7 @@ def render(kit, out):
     mat = bpy.data.materials.new("m"); mat.use_nodes = True; nt = mat.node_tree
     b = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"); a = nt.nodes.new("ShaderNodeVertexColor"); a.layer_name = "c"
     nt.links.new(a.outputs[0], b.inputs["Base Color"]); b.inputs["Roughness"].default_value = .45
-    names = list(kit); per = 5
+    names = list(kit) * (4 if os.environ.get("TURN") else 1); per = 4 if os.environ.get("TURN") else 5  # TURN=1 with ONLY=name shows one model from four sides
     for i, name in enumerate(names):
         v, n, c, ao, s, g, t = kit[name]
         k = 2.0 / max(v.max(0) - v.min(0)); m = (v.max(0) + v.min(0)) / 2; q = (v - m) * k
@@ -25,7 +25,7 @@ def render(kit, out):
         ca.data.foreach_set("color", np.concatenate([np.clip(c, 0, 1) * ao[:, None], np.ones((len(c), 1))], 1).ravel().astype("f4"))
         me.normals_split_custom_set_from_vertices([(p[0], -p[2], p[1]) for p in n]); me.materials.append(mat)
         o = bpy.data.objects.new(name, me); o.location = ((i % per) * 2.5, 0, -(i // per) * 2.4)
-        o.rotation_euler = (.35, 0, .6); sc.collection.objects.link(o)
+        o.rotation_euler = (.35, 0, float(os.environ.get("SPIN", .6)) + (i * .9 if os.environ.get("TURN") else 0)); sc.collection.objects.link(o)
     rows = (len(names) + per - 1) // per
     cam = bpy.data.objects.new("c", bpy.data.cameras.new("c")); sc.collection.objects.link(cam); sc.camera = cam
     cam.data.type = "ORTHO"; cam.data.ortho_scale = max(per * 2.5, rows * 2.4); cam.location = ((per - 1) * 1.25, -30, -(rows - 1) * 1.2); cam.rotation_euler = (math.pi / 2, 0, 0)
