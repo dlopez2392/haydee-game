@@ -7,19 +7,25 @@ A one-thumb 3D ocean game for phones. You are a small sea dragon, a *kin*.
 - **Tap** to use the tool you are carrying. With empty fins, a tap in the air rolls.
 - Drag down just as you land for a **perfect dive**: extra speed, and chained dives pay more and bank your tricks.
 
-Rescued babies follow you. Your **pod is both your score multiplier and your lives**: a hit scatters half of it, and a hit with nobody left ends the run. Rings, close calls and perfect dives fill **Tide Rush**, a few seconds of golden invincibility in which you smash through everything.
+## The Voyage
 
-**Tide Gates.** Halfway through every world, time thickens and three curtains of light rise ahead. Steer into one to take its power. There are eight, they stack, and no two runs build the same kin.
+Twenty levels in five chapters. Each takes under a minute and a quarter, **has an end**, and is a place of its own: a kelp cathedral, a ship graveyard in fog, a thunderstorm, drowned halls, an erupting volcano, a crystal cave, a blizzard.
 
-**Things to find.** Floating gifts hold one of four tools (Jet Burst, Pearl Magnet, Thunderclap, Bubble Shield). Barrels burst, sunken chests open, and a passing manta gives you a ride.
+- **Three hearts.** A hit costs one. Hearts are rare and nothing else saves you.
+- **A goal.** Reach the light, bring babies home, fly through hoops, take sparks from a giant, or stay ahead of what is hunting you.
+- **Three stars** in every level, placed where it takes nerve to fetch them. Stars open the later chapters.
+- **One new danger at a time**, introduced on the level's card: nets, swinging anchors, lightning, sharks, stone ceilings, falling fire, electric arcs, tentacles, closing jaws.
+- **Two giants and three hunts**: the Great Serpent, the Kraken, and three levels in which something follows you.
 
-**Things to work for.** Pearls buy six upgrades of five levels each and befriend companions, each with a power of its own. Every pearl you ever collect also counts towards the Pearl Path, fourteen rewards that include free levels, later worlds to start from, two companions and three kin that are found nowhere else. The Daily Tide is swum without any of it, so that it stays fair.
+Losing costs nothing but the attempt. A level can be picked up from where it ended once, for pearls.
 
-**Each world has its own toy.** Whirl currents to ride in Coral Lagoon, geysers that hurl you into the clouds in Ember Ruins, giant lilies to bounce on in Glowdeep, ice to burst up through in Frostbloom. Later worlds mix them.
+## Endless
 
-**The Great Serpent** coils around you at the end of every second world. Gather four of its five stars as you leap through its loops and it joins you.
+Opens after the first four levels. Here there are no hearts: rescued babies are both your multiplier and your lives. Halfway through each world a **Tide Gate** offers one of three powers. The **Daily Tide** gives everyone the same course, without upgrades.
 
-After Frostbloom the worlds come round again, faster. Between runs there are goals, eleven kin to wear, and a Daily Tide in which everyone gets the same course. There are no ads and no purchases.
+## Things to work for
+
+Pearls buy six upgrades and befriend companions. Every pearl ever collected also counts towards the Pearl Path of fourteen rewards. There are goals and eleven kin to wear. There are no ads and no purchases.
 
 ## Run it
 
@@ -29,7 +35,8 @@ npm run dev           # then open the printed address; add --host to reach it fr
 npm run build         # dist/: installable, works offline over https
 npm run build:share   # dist-share/: for hosts that serve only plain pages
 npm test              # rules, course fairness, saves
-npm run bots          # playtest report from three skill levels of bot
+npm run voyage        # how often a novice, a casual and an expert bot finish each level
+npm run bots          # the same three bots in Endless
 node tools/e2e.cjs http://localhost:5173   # real touches on an emulated phone (needs Playwright)
 ```
 
@@ -42,9 +49,12 @@ Keyboard: up to jump or flutter, space or down to dive, left and right to steer,
 | Swimming, course, scoring: no graphics, fully seeded | `src/core` |
 | Renderer: refraction, screen-space reflection, caustics, god rays, shadows, bloom | `src/render` |
 | Synthesised adaptive music and effects | `src/audio.ts` |
-| 53 models, generated in Blender | `blender/kit.py` and `blender/things.py` write `public/assets/kit.json`, packed by `blender/squeeze.py` |
+| 71 models, generated in Blender | `blender/kit.py`, `things.py` and `perils.py` write `public/assets/kit.json`, packed by `blender/squeeze.py` |
 | Ten surface materials (wood, metal, scales, ice and more), sculpted in code | `tools/materials.py` writes `public/assets/surface.webp` |
 | Menu pictures, photographed with the game's own shaders | `blender/kit.py -- pictures`, then `tools/studio.cjs` writes `src/icons` |
+| The twenty levels, and the builder that lays them out | `src/core/levels.ts`, `src/core/stage.ts` |
+| Tunnels, nets, lightning, weather, the finish | `src/render/voyage.ts` |
+| Pictures on the map, taken in the game | `node tools/postcards.cjs <address> src/levels` |
 | Tools, upgrades, companions, the Pearl Path | `src/core/meta.ts` |
 | Volumetric cloud skies, ray-marched ahead of time | `tools/skies.cpp` |
 | Photon-traced caustics and water normals | `tools/textures.py` |
@@ -53,8 +63,8 @@ Keyboard: up to jump or flutter, space or down to dive, left and right to steer,
 
 **Graphics settings.** *Auto* begins on High and steps down when real frames run slow. It lowers resolution first, then effects.
 
-**Debugging.** `?debug` exposes `window.wk`. `?seed=7&at=1260&play&bot&quality=low` starts a given course at a given distance with a bot playing.
+**Debugging.** `?debug` exposes `window.wk`. `?seed=7&at=1260&play&bot&quality=low` starts an Endless course at a given distance with a bot playing. `?level=16&play` starts a level.
 
 ## What has not been verified
 
-Development happened on a machine with no graphics card. Frame rate on real phones, the sound mix by ear, and Safari on a real iPhone still need a person with a device.
+Development happened on a machine with no graphics card. Frame rate on real phones, the sound mix by ear, and Safari on a real iPhone still need a person with a device. Bots confirm that every level can be finished; they cannot say whether it is fun.

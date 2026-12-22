@@ -65,7 +65,7 @@ export class Nets {
 /** Lightning: ribbons that jump between two points. */
 export class Volts {
   readonly mesh: THREE.Mesh; private g = new THREE.InstancedBufferGeometry(); private A: THREE.InstancedBufferAttribute; private B: THREE.InstancedBufferAttribute; private K: THREE.InstancedBufferAttribute; private n = 0;
-  constructor(private cap = 40) {
+  constructor(private cap = 90) {
     const N = 26, p: number[] = [], idx: number[] = []; for (let i = 0; i <= N; i++) p.push(i / N, -1, 0, i / N, 1, 0); for (let i = 0; i < N; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     this.g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3)); this.g.setIndex(idx);
     const mk = (n: number): THREE.InstancedBufferAttribute => { const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * n), n); b.setUsage(THREE.DynamicDrawUsage); return b; };
@@ -75,7 +75,7 @@ export class Volts {
       vertex: /* glsl */ `in vec4 aA; in vec4 aB; in vec3 aK; uniform float uTime; uniform vec3 uCam; out vec3 vP; out vec2 vU; out vec4 vK; float h1(float x){ return fract(sin(x*91.3458)*47453.5453); }
         float jag(float t,float s){ float a=t*13.,i=floor(a); float f=fract(a); float b=t*29.,j=floor(b); return mix(h1(i+s),h1(i+1.+s),f)*1.4+mix(h1(j+s*2.),h1(j+1.+s*2.),fract(b))*.6-1.; }
         void main(){ float t=position.x; vec3 d=aB.xyz-aA.xyz; float L=length(d); vec3 T=d/L; vec3 X=normalize(cross(T,abs(T.y)>.7?vec3(0.,0.,1.):vec3(0.,1.,0.))),Y=cross(T,X); float tick=floor(uTime*17.+aA.w*3.),s=aA.w*17.+tick*3.7; float am=aB.w*sin(3.1416*clamp(t,.02,.98)); 
-          vec3 p=mix(aA.xyz,aB.xyz,t)+(X*jag(t,s)+Y*jag(t,s+40.))*am; vec3 sd=normalize(cross(T,uCam-p)); float w=.42; p+=sd*position.y*w; vP=p; vU=vec2(t,position.y); vK=vec4(aK,.55+.45*h1(tick+aA.w*9.)); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
+          vec3 p=mix(aA.xyz,aB.xyz,t)+(X*jag(t,s)+Y*jag(t,s+40.))*am; vec3 sd=normalize(cross(T,uCam-p)); float w=aA.w<0.?.3*(1.-.7*t):.42; p+=sd*position.y*w; vP=p; vU=vec2(t,position.y); vK=vec4(aK,(.55+.45*h1(tick+aA.w*9.))*(aA.w<0.?pow(1.-t,1.4):1.)); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
       fragment: /* glsl */ `in vec3 vP; in vec2 vU; in vec4 vK; void main(){ float r=abs(vU.y); float core=smoothstep(.16,.02,r)*2.6,halo=pow(1.-r,2.4)*.75; float d=distance(vP,uCam); vec3 T=vP.y<0.?exp(-uAbsorb*d*.35):vec3(1.); oCol=vec4((vec3(core)+vK.rgb*halo*1.6)*vK.a*T*smoothstep(1.2,5.,d),1.); }`,
     }));
     this.mesh.frustumCulled = false; this.mesh.layers.set(LAYER.clear); this.mesh.renderOrder = 6;
