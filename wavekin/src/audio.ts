@@ -1,0 +1,79 @@
+/** Everything you hear is synthesised: an adaptive tune in layers, plus effects tuned to its chords. */
+const midi = (n: number): number => 440 * 2 ** ((n - 69) / 12);
+interface Tune { root: number; scale: number[]; chords: number[][]; arp: number[]; wave: OscillatorType }
+const TUNES: Tune[] = [
+  { root: 62, scale: [0, 2, 4, 7, 9], chords: [[0, 4, 7, 11], [9, 12, 16, 19], [5, 9, 12, 16], [7, 11, 14, 17]], arp: [0, 2, 1, 3, 2, 4, 3, 1], wave: 'triangle' },
+  { root: 60, scale: [0, 3, 5, 7, 10], chords: [[0, 3, 7, 10], [8, 12, 15, 19], [3, 7, 10, 14], [10, 14, 17, 20]], arp: [0, 3, 2, 4, 1, 3, 2, 0], wave: 'triangle' },
+  { root: 57, scale: [0, 2, 3, 7, 10], chords: [[0, 3, 7, 14], [5, 8, 12, 19], [8, 12, 15, 22], [3, 7, 10, 17]], arp: [0, 1, 3, 2, 4, 2, 3, 1], wave: 'sine' },
+  { root: 64, scale: [0, 2, 4, 7, 11], chords: [[0, 4, 7, 14], [4, 7, 11, 16], [5, 9, 12, 16], [2, 5, 9, 12]], arp: [0, 4, 2, 3, 1, 4, 3, 2], wave: 'sine' },
+];
+const BPM = 118, STEP = 60 / BPM / 4;
+
+export class Sound {
+  private c: AudioContext | null = null;
+  private master!: GainNode; private music!: GainNode; private sfx!: GainNode; private wet!: GainNode; private filter!: BiquadFilterNode; private noise!: AudioBuffer;
+  private step = 0; private next = 0; private timer = 0;
+  tune = 0; heat = 0; rush = false; soundOn = true; musicOn = true;
+
+  /** Must be called from a touch or key press. */
+  unlock(): void {
+    if (this.c) { if (this.c.state === 'suspended') void this.c.resume(); return; }
+    const A = window.AudioContext; if (!A) return;
+    const c = (this.c = new A());
+    const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(c.destination);
+    this.master = c.createGain(); this.master.gain.value = 0.85; this.master.connect(comp);
+    this.filter = c.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.frequency.value = 16000; this.filter.Q.value = 0.8; this.filter.connect(this.master);
+    this.music = c.createGain(); this.music.gain.value = this.musicOn ? 0.5 : 0; this.music.connect(this.filter);
+    this.sfx = c.createGain(); this.sfx.gain.value = this.soundOn ? 0.75 : 0; this.sfx.connect(this.master);
+    const n = c.sampleRate * 2; this.noise = c.createBuffer(1, n, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const ir = c.createBuffer(2, c.sampleRate * 2.2, c.sampleRate); for (let k = 0; k < 2; k++) { const q = ir.getChannelData(k); for (let i = 0; i < q.length; i++) q[i] = (Math.random() * 2 - 1) * (1 - i / q.length) ** 3.2; }
+    const rv = c.createConvolver(); rv.buffer = ir; this.wet = c.createGain(); this.wet.gain.value = 0.28; this.wet.connect(rv); rv.connect(this.filter);
+    this.next = c.currentTime + 0.08; this.timer = window.setInterval(() => this.schedule(), 40);
+  }
+  apply(sound: boolean, music: boolean): void { this.soundOn = sound; this.musicOn = music; if (!this.c) return; this.sfx.gain.setTargetAtTime(sound ? 0.75 : 0, this.c.currentTime, 0.05); this.music.gain.setTargetAtTime(music ? 0.5 : 0, this.c.currentTime, 0.1); }
+  suspend(on: boolean): void { if (!this.c) return; if (on) void this.c.suspend(); else void this.c.resume(); }
+  /** Muffles the music under water and opens it up in the air. */
+  depth(y: number): void { if (!this.c) return; const f = y >= 0 ? 16000 : 420 + 2600 * Math.exp(y * 0.55); this.filter.frequency.setTargetAtTime(f, this.c.currentTime, y >= 0 ? 0.03 : 0.09); }
+
+  private tone(f: number, t: number, len: number, vol: number, type: OscillatorType = 'sine', out: AudioNode = this.sfx, o: { to?: number; a?: number; wet?: number; det?: number; lp?: number } = {}): void {
+    const c = this.c; if (!c) return; const s = c.createOscillator(), g = c.createGain(); s.type = type; s.frequency.setValueAtTime(f, t); if (o.det) s.detune.value = o.det; if (o.to) s.frequency.exponentialRampToValueAtTime(o.to, t + len * 0.8);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + (o.a ?? 0.005)); g.gain.exponentialRampToValueAtTime(0.0001, t + len); let last: AudioNode = s; if (o.lp) { const l = c.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = o.lp; s.connect(l); last = l; }
+    last.connect(g); g.connect(out); if (o.wet) { const w = c.createGain(); w.gain.value = o.wet; g.connect(w); w.connect(this.wet); } s.start(t); s.stop(t + len + 0.03);
+  }
+  private hiss(t: number, len: number, vol: number, f0: number, f1: number, q = 0.8, out: AudioNode = this.sfx, type: BiquadFilterType = 'bandpass', a = 0.01): void {
+    const c = this.c; if (!c) return; const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; s.loop = true; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f0, t); b.frequency.exponentialRampToValueAtTime(f1, t + len);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(b); b.connect(g); g.connect(out); s.start(t, Math.random()); s.stop(t + len + 0.02);
+  }
+  private chord(): { T: Tune; ch: number[] } { const T = TUNES[this.tune % 4]!; return { T, ch: T.chords[Math.floor(this.step / 16) % 4]! }; }
+
+  private schedule(): void {
+    const c = this.c; if (!c || c.state !== 'running') return; if (this.next < c.currentTime - 0.3) this.next = c.currentTime + 0.05;
+    while (this.next < c.currentTime + 0.14) {
+      const t = this.next, i = this.step % 16, bar = Math.floor(this.step / 16), { T, ch } = this.chord(), h = this.heat, M = this.music;
+      if (i === 0) for (const n of ch) for (const det of [-7, 7]) this.tone(midi(T.root + n), t, STEP * 17, 0.028, 'sawtooth', M, { a: 0.35, det, lp: 900 + 900 * h, wet: 0.5 });
+      if (i % 2 === 0 || (h > 0.5 && i % 4 === 3)) { const k = T.arp[(i / 2 + bar * 3) % 8 | 0]!, n = ch[k % 4]! + (k > 3 ? 12 : 0) + 12; this.tone(midi(T.root + n), t, 0.42, 0.10 + 0.03 * h, T.wave, M, { wet: 0.55 }); this.tone(midi(T.root + n + 12), t, 0.16, 0.03, 'sine', M); }
+      if ([0, 3, 6, 10, 12].includes(i) && (h > 0.12 || i === 0)) this.tone(midi(T.root + ch[0]! - 24 + (i === 10 ? 12 : 0)), t, STEP * 2.6, 0.20, 'triangle', M, { lp: 520 });
+      if (h > 0.2 && i % 4 === 0) { this.tone(150, t, 0.20, 0.42, 'sine', M, { to: 44 }); }
+      if (h > 0.35 && (i === 4 || i === 12)) { this.hiss(t, 0.16, 0.16, 1900, 1300, 0.7, M); this.tone(210, t, 0.09, 0.10, 'triangle', M, { to: 150 }); }
+      if (h > 0.15) this.hiss(t, i % 4 === 2 ? 0.09 : 0.035, i % 2 ? 0.022 : 0.045, 8000, 9500, 0.8, M, 'highpass', 0.002);
+      if (this.rush) { const n = T.scale[(this.step * 3) % 5]! + 24 + 12 * (this.step % 3 === 0 ? 1 : 0); this.tone(midi(T.root + n), t, 0.13, 0.065, 'square', M, { lp: 4200, wet: 0.4 }); }
+      this.step++; this.next += STEP;
+    }
+  }
+  private now(): number { return this.c ? this.c.currentTime : 0; }
+  pearl(chain: number): void { const { T } = this.chord(), k = Math.min(chain - 1, 19), n = T.scale[k % 5]! + 12 * Math.floor(k / 5), f = midi(T.root + 12 + n), t = this.now(); this.tone(f, t, 0.28, 0.17, 'sine', this.sfx, { wet: 0.4 }); this.tone(f * 2.756, t, 0.08, 0.06, 'sine'); }
+  ring(): void { const { T, ch } = this.chord(), t = this.now(); ch.forEach((n, i) => this.tone(midi(T.root + 24 + n), t + i * 0.045, 0.6, 0.12, 'triangle', this.sfx, { wet: 0.6 })); this.hiss(t, 0.35, 0.10, 2500, 7000); }
+  rescue(): void { const t = this.now(); for (let i = 0; i < 3; i++) this.tone(620 + i * 210, t + i * 0.085, 0.13, 0.20, 'sine', this.sfx, { to: 1050 + i * 330, wet: 0.4 }); this.ring(); }
+  near(): void { this.hiss(this.now(), 0.22, 0.22, 900, 5200, 1.4); }
+  smash(): void { const t = this.now(); this.hiss(t, 0.35, 0.4, 2600, 300); this.tone(130, t, 0.22, 0.4, 'sine', this.sfx, { to: 45 }); this.ring(); }
+  perfect(k: number): void { const { T } = this.chord(), t = this.now(); this.tone(70, t, 0.35, 0.5, 'sine', this.sfx, { to: 38 }); [0, 7, 12, 16].forEach((n, i) => this.tone(midi(T.root + 12 + n + Math.min(k - 1, 5) * 2), t + i * 0.03, 0.7, 0.12, 'sine', this.sfx, { wet: 0.7 })); this.hiss(t, 0.5, 0.2, 600, 6000); }
+  out(k: number): void { this.hiss(this.now(), 0.5, 0.26 * k, 700, 3800, 0.6); }
+  splash(k: number): void { const t = this.now(); this.hiss(t, 0.65, 0.34 * k, 3200, 380, 0.5); this.tone(180, t, 0.2, 0.22 * k, 'sine', this.sfx, { to: 60 }); }
+  hit(): void { const t = this.now(); this.tone(160, t, 0.4, 0.6, 'square', this.sfx, { to: 38, lp: 700 }); this.hiss(t, 0.3, 0.4, 900, 160); [660, 520, 392].forEach((f, i) => this.tone(f, t + 0.06 + i * 0.09, 0.14, 0.13, 'triangle', this.sfx, { to: f * 0.8 })); }
+  rushStart(): void { const { T } = this.chord(), t = this.now(); for (let i = 0; i < 10; i++) this.tone(midi(T.root + 12 + T.scale[i % 5]! + 12 * Math.floor(i / 5)), t + i * 0.035, 0.5, 0.11, 'sawtooth', this.sfx, { lp: 5000, wet: 0.6 }); this.hiss(t, 0.9, 0.3, 400, 9000, 0.6); }
+  over(): void { const { T } = this.chord(), t = this.now(); [12, 7, 3, 0].forEach((n, i) => this.tone(midi(T.root + n), t + i * 0.16, 0.7, 0.17, 'triangle', this.sfx, { wet: 0.7 })); }
+  click(): void { this.tone(700, this.now(), 0.09, 0.14, 'sine', this.sfx, { to: 1100 }); }
+  coin(): void { const t = this.now(); this.tone(1320, t, 0.12, 0.1); this.tone(1760, t + 0.06, 0.2, 0.1, 'sine', this.sfx, { wet: 0.3 }); }
+  dispose(): void { clearInterval(this.timer); }
+}
+export function buzz(on: boolean, p: number | number[]): void { if (on && 'vibrate' in navigator) try { navigator.vibrate(p); } catch { /* not allowed here */ } }

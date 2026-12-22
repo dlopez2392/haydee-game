@@ -1,0 +1,28 @@
+{
+  "name": "wavekin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "bots": "tsx tools/bots.ts",
+    "e2e": "node tools/e2e.cjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/fredoka": "5.3.1",
+    "@fontsource/lilita-one": "5.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/three": "0.187.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
