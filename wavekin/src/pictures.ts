@@ -6,7 +6,7 @@ const at = (n: string): string => all[`./icons/${n}.webp`] ?? '';
 export const PICTURE: Record<Mate | Tool | Upgrade, string> = {
   drake: at('drake'), octo: at('octo'), puffer: at('puffer'), raylet: at('raylet'), seahorse: at('seahorse'), turtle: at('turtle'),
   bubble: at('tbubble'), dash: at('tdash'), magnet: at('tmagnet'), storm: at('tstorm'),
-  spring: at('tail'), reach: at('fins'), purse: at('purse'), luck: at('chest'), tools: at('tmagnet'), tide: at('tide'),
+  spring: at('tail'), reach: at('fins'), purse: at('purse'), luck: at('chest'), tools: at('tmagnet'), hide: at('tide'),
 };
 export const THING = { medal: at('medal'), flag: at('flag'), pearls: at('pearls'), calendar: at('calendar') };
 export const skinPicture = (id: string): string => at(`k-${id}`);

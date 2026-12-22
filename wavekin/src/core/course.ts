@@ -1,11 +1,13 @@
 import { BOONS, type Boon } from './boons';
-import { cruise, FLOOR, LANE, newBody, RIDE, stepBody, type Body } from './physics';
+import { cruise, FLOOR, LANE, newBody, OPEN, RIDE, stepBody, type Body } from './physics';
 import { Rng } from './rng';
 
 export type Kind = 'pearl' | 'kin' | 'ring' | 'pillar' | 'mine' | 'jelly' | 'bar'
   | 'whirl' | 'geyser' | 'bell' | 'plate' // each world's own toy
   | 'star' | 'gate'
-  | 'gift' | 'barrel' | 'chest' | 'manta'; // things to use, open and ride
+  | 'gift' | 'barrel' | 'chest' | 'manta' // things to use, open and ride
+  | 'swing' | 'shark' | 'rock' | 'bolt' | 'arc' | 'net' | 'arm' | 'fang' // the Voyage's own dangers, most of them on the move
+  | 'orb'; // what a duel is won with
 
 export interface Item {
   id: number; kind: Kind; s: number; x: number; y: number;
@@ -19,9 +21,16 @@ export interface Item {
   done: boolean;
   /** A Tide Gate's powers in the order they are offered. */
   boons?: Boon[];
+  /**
+   * How a danger moves: how far, and how fast for every metre you come closer. Tying the motion to your
+   * distance rather than to the clock means it is always in the same place when you get there, whatever your speed.
+   */
+  sway?: number; rate?: number;
 }
 
-export const HAZARDS: ReadonlySet<Kind> = new Set<Kind>(['pillar', 'mine', 'jelly', 'bar']);
+export const HAZARDS: ReadonlySet<Kind> = new Set<Kind>(['pillar', 'mine', 'jelly', 'bar', 'swing', 'shark', 'rock', 'bolt', 'arc', 'net', 'arm', 'fang']);
+/** A net ends this high above the water; so does the reach of a tentacle. */
+export const NET_TOP = 4.4, ARM_TOP = 7.5, BOLT_DEPTH = -1.7;
 
 /** World themes, each this many metres long, in a loop. */
 export const BIOME_LENGTH = 620;
@@ -39,7 +48,37 @@ export function itemY(i: Item, t: number): number {
   return i.amp ? i.y + Math.sin(t * 1.7 + i.phase) * i.amp : i.y;
 }
 
-interface Sample { s: number; x: number; y: number }
+export interface Spot { s: number; x: number; y: number }
+/** Where a thing is at time t, for a swimmer who has come as far as `at`. */
+export function where(i: Item, t: number, at: number, o: Spot): Spot {
+  const ds = i.s - at; o.s = i.s; o.x = i.x; o.y = itemY(i, t);
+  switch (i.kind) {
+    case 'swing': { const a = i.phase + ds * i.rate!; o.x += i.sway! * Math.sin(a); o.y += i.sway! * 0.22 * Math.sin(a) ** 2; break; }
+    case 'arm': o.x += i.sway! * Math.sin(i.phase + ds * i.rate!); break;
+    case 'arc': o.y += i.sway! * Math.sin(i.phase + ds * i.rate!); break;
+    case 'mine': if (i.sway) { const a = i.phase + ds * i.rate!; o.x += i.sway * Math.cos(a); o.y += i.sway * Math.sin(a); } break;
+    case 'shark': o.s += Math.max(-60, ds) * 1.05; break; // it swims at you as fast as you swim at it
+    case 'rock': o.y += Math.max(-9, Math.min(46, ds)) * 0.82; break;
+  }
+  return o;
+}
+/** Metres of clear water between a swimmer's middle and a danger that stands at `o`. */
+export function room(i: Item, o: Spot, x: number, y: number, s: number): number {
+  const dx = Math.abs(o.x - x), dy = o.y - y, ds = o.s - s;
+  switch (i.kind) {
+    case 'bar': return Math.hypot(Math.max(0, dx - i.half), dy, ds) - i.r;
+    case 'pillar': return Math.hypot(dx, y > 8 ? 9 : 0, ds) - i.r;
+    case 'arm': return Math.hypot(dx, Math.max(0, y - ARM_TOP), ds) - i.r;
+    case 'swing': return Math.min(Math.hypot(dx, dy, ds) - i.r, Math.hypot(dx, Math.max(0, dy), ds) - 0.35); // the anchor, and the chain above it
+    case 'arc': return Math.hypot(Math.max(0, dx - i.half), dy, ds) - i.r;
+    case 'net': return Math.hypot(Math.max(0, i.r - Math.hypot(dx, dy), y - NET_TOP), ds) - 0.15; // inside the hole, or over the top
+    case 'bolt': return Math.hypot(dx, Math.max(0, BOLT_DEPTH - y), ds) - i.r;
+    case 'fang': return Math.hypot(Math.max(0, dx - i.half), i.look < 0.5 ? Math.max(0, dy) : Math.max(0, -dy), ds) - i.r; // hangs from the roof, or stands on the bed
+    default: return Math.hypot(dx, dy, ds) - i.r;
+  }
+}
+
+export type Sample = Spot;
 type Beat = 'leap' | 'slalom' | 'deep' | 'double' | 'gap' | 'mines' | 'feast' | 'whirl' | 'geyser' | 'bell' | 'plate' | 'coil' | 'manta';
 const TOY: Beat[] = ['whirl', 'geyser', 'bell', 'plate'];
 
@@ -50,13 +89,13 @@ const TOY: Beat[] = ['whirl', 'geyser', 'bell', 'plate'];
 export class Course {
   items: Item[] = [];
   readonly path: Sample[] = [];
-  private ghost: Body = newBody(0);
-  private tx = 0;
-  private nextId = 1;
+  protected ghost: Body = newBody(0);
+  protected tx = 0;
+  protected nextId = 1;
   private last: Beat = 'feast';
   private sinceKin = 60;
   private beats = 0;
-  private rng: Rng;
+  protected rng: Rng;
   readonly coils: Coil[] = [];
   private nextCoil = BIOME_LENGTH * 2 - 235;
   private nextGate = BIOME_LENGTH / 2;
@@ -65,8 +104,8 @@ export class Course {
   private dice: Rng;
   private giftAt = 95; private chestAt = 210; private rideAt = 420;
 
-  constructor(seed: number) {
-    this.rng = new Rng(seed); this.dice = new Rng(seed ^ 0x5bd1e995);
+  constructor(seed: number, blank = false) {
+    this.rng = new Rng(seed); this.dice = new Rng(seed ^ 0x5bd1e995); if (blank) return; // a level lays its own
     // the opening teaches by layout: a trail at the surface, one dive, one leap through a ring
     this.swim(1.5, () => false);
     this.trail(0, 1, 2.6);
@@ -77,6 +116,9 @@ export class Course {
   /** 0 at the start, approaching 1 after a few kilometres. */
   difficulty(s: number): number { return 1 - Math.exp(-s / 1150); }
 
+  /** How high there is water or air to swim in; levels put rock overhead. */
+  roofAt(_s: number): number { return OPEN; }
+
   extend(until: number): void { while (this.ghost.s < until) this.beat(); }
 
   prune(before: number): void {
@@ -86,29 +128,29 @@ export class Course {
     if (n > 200) this.path.splice(0, n);
   }
 
-  private add(kind: Kind, s: number, x: number, y: number, r: number, extra: Partial<Item> = {}): Item {
+  protected add(kind: Kind, s: number, x: number, y: number, r: number, extra: Partial<Item> = {}): Item {
     const it: Item = { id: this.nextId++, kind, s, x, y, r, half: 0, amp: 0, phase: this.rng.next() * 6.28, look: this.rng.next(), done: false, ...extra };
     this.items.push(it);
     return it;
   }
 
   // ---- ghost driving
-  private mark = 0;
-  private swim(seconds: number, hold: (g: Body, t: number) => boolean | number, until?: (g: Body, t: number) => boolean): void {
+  protected mark = 0;
+  protected swim(seconds: number, hold: (g: Body, t: number) => boolean | number, until?: (g: Body, t: number) => boolean): void {
     const dt = 1 / 60;
     for (let t = 0; t < seconds; t += dt) {
-      stepBody(this.ghost, hold(this.ghost, t), this.tx, dt);
+      this.ghost.roof = this.roofAt(this.ghost.s); stepBody(this.ghost, hold(this.ghost, t), this.tx, dt);
       this.path.push({ s: this.ghost.s, x: this.ghost.x, y: this.ghost.y });
       if (until?.(this.ghost, t)) break;
     }
   }
-  private begin(): void { this.mark = this.path.length; }
-  private seg(a: number, b: number): Sample[] {
+  protected begin(): void { this.mark = this.path.length; }
+  protected seg(a: number, b: number): Sample[] {
     const n = this.path.length - this.mark;
     return this.path.slice(this.mark + Math.floor(a * n), this.mark + Math.ceil(b * n));
   }
-  private at(f: number): Sample { return this.path[Math.min(this.path.length - 1, this.mark + Math.floor(f * (this.path.length - this.mark)))]!; }
-  private steer(spread = 1): void {
+  protected at(f: number): Sample { return this.path[Math.min(this.path.length - 1, this.mark + Math.floor(f * (this.path.length - this.mark)))]!; }
+  protected steer(spread = 1): void {
     const reach = 3.2 + 3 * this.rng.next();
     let t = this.ghost.x + (this.rng.chance(0.5) ? 1 : -1) * reach * spread;
     if (Math.abs(t) > LANE - 1) t = this.ghost.x - Math.sign(t) * reach * spread;
@@ -116,7 +158,7 @@ export class Course {
   }
 
   // ---- placing
-  private trail(a: number, b: number, gap: number): void {
+  protected trail(a: number, b: number, gap: number): void {
     let next = -1;
     for (const p of this.seg(a, b)) if (p.s >= next) { this.add('pearl', p.s, p.x, p.y, 1.25); next = p.s + gap; }
   }
@@ -165,7 +207,7 @@ export class Course {
   private rescue(p: Sample, off = 0): void { this.add('kin', p.s, Math.max(-LANE, Math.min(LANE, p.x + off)), p.y, 1.9); this.sinceKin = 0; }
 
   // ---- beats
-  private leap(depth: number, spread: number, ring: boolean): void {
+  protected leap(depth: number, spread: number, ring: boolean): void {
     this.begin();
     if (spread) this.steer(spread);
     this.swim(1.6, () => true, (g) => g.y < -depth);

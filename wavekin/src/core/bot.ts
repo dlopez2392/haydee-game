@@ -1,4 +1,4 @@
-import { GATE_X, HAZARDS, itemY } from './course';
+import { GATE_X, HAZARDS, room, where, type Item, type Spot } from './course';
 import { DEEP, LANE, RADIUS, stepBody, UP } from './physics';
 import type { Run } from './run';
 
@@ -10,11 +10,16 @@ export const SKILLS = {
   expert: { delay: 0.08, slip: 0, greed: 1, look: 1.6, flair: 0.03 },
 } satisfies Record<string, Skill>;
 
+type Move = { wait: number; dive: number; hold: number; x: number };
+/** Strokes to choose from: wait, pull down for a while and let go; or hold a depth. */
+const STROKES: Omit<Move, 'x'>[] = [{ wait: 0, dive: 0, hold: UP }, ...[0, 0.25].flatMap((wait) => [0.12, 0.3, 0.55, 0.8].map((dive) => ({ wait, dive, hold: DEEP }))), ...[-0.6, -2.4, -3.8, -5.4, -7, -8.6].map((hold) => ({ wait: 0, dive: 9, hold }))];
+
 /** Plays by imagining a few simple futures and taking the best one, a little late, like a person. */
 export class Bot {
-  private queue: { at: number; hold: boolean; x: number }[] = [];
+  private queue: { at: number; y: number; x: number }[] = [];
   private nextThink = 0;
   private pick: number | null = null;
+  private o: Spot = { s: 0, x: 0, y: 0 };
   constructor(private run: Run, private skill: Skill, private rnd: () => number) {}
 
   update(): void {
@@ -29,43 +34,43 @@ export class Bot {
     }
     if (r.time >= this.nextThink) {
       this.nextThink = r.time + 0.1;
-      const p = this.rnd() < this.skill.slip ? { wait: this.rnd() * 0.5, dive: this.rnd(), x: (this.rnd() * 2 - 1) * LANE } : this.think();
-      this.queue.push({ at: r.time + this.skill.delay, hold: p.wait <= 0.05 && p.dive > 0.05, x: p.x });
+      const p = this.rnd() < this.skill.slip ? { wait: this.rnd() * 0.5, dive: this.rnd(), hold: DEEP, x: (this.rnd() * 2 - 1) * LANE } : this.think();
+      this.queue.push({ at: r.time + this.skill.delay, y: p.wait <= 0.05 && p.dive > 0.05 ? p.hold : UP, x: p.x });
     }
     while (this.queue.length && this.queue[0]!.at <= r.time) {
       const q = this.queue.shift()!;
       r.targetX = this.pick === null ? q.x : (this.pick - 1) * GATE_X;
-      if (q.hold) r.press(); else r.release();
+      r.reach(q.y);
     }
   }
 
-  private think(): { wait: number; dive: number; x: number } {
-    const r = this.run, dt = 1 / 30;
+  private worth(i: Item): number {
+    const want = this.run.level?.goal.kind;
+    switch (i.kind) { case 'pearl': return 1; case 'gate': return 0; case 'star': case 'chest': return this.run.level ? 9 : 12; case 'manta': return 14; case 'barrel': return 4; case 'orb': return 12; case 'kin': return want === 'rescue' ? 12 : 6; case 'ring': return want === 'hoops' ? 12 : 6; case 'whirl': return want === 'escape' ? 7 : 4; default: return 6; }
+  }
+  private think(): Move {
+    const r = this.run, dt = 1 / 30, o = this.o;
     const near = r.course.items.filter((i) => !i.done && i.s > r.body.s - 1 && i.s < r.body.s + 75);
-    let best = { wait: 0, dive: 0, x: r.targetX }, top = -Infinity;
-    for (const wait of [0, 0.25]) for (const dive of [0, 0.12, 0.3, 0.55, 0.8]) {
-      if (dive === 0 && wait) continue;
-      for (let k = -1; k < 6; k++) {
-        const x = k < 0 ? r.targetX : -LANE + (k * LANE) / 2.5;
-        const b = { ...r.body };
-        let v = -Math.abs(x - b.x) * 0.02, t = 0, from = b.s;
-        const got = new Set<number>();
-        while (t < this.skill.look) {
-          from = b.s;
-          stepBody(b, t >= wait && t < wait + dive ? DEEP : UP, x, dt, r.rush > 0);
-          t += dt;
-          for (const i of near) {
-            if (i.s > b.s + 3) break;
-            if (i.s < from - 2 || got.has(i.id)) continue;
-            const dx = Math.abs(i.x - b.x), dy = Math.abs(itemY(i, r.time + t) - b.y);
-            if (HAZARDS.has(i.kind)) {
-              const g = Math.hypot(i.kind === 'bar' ? Math.max(0, dx - i.half) : dx, i.kind === 'pillar' ? 0 : dy, i.s - b.s) - i.r - RADIUS;
-              if (g < 0.35) { got.add(i.id); if (r.rush <= 0) v -= 60 * (1.4 - t / this.skill.look); }
-            } else if (Math.hypot(dx, dy) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += (i.kind === 'pearl' ? 1 : i.kind === 'gate' ? 0 : i.kind === 'star' || i.kind === 'chest' ? 12 : i.kind === 'manta' ? 14 : i.kind === 'barrel' ? 4 : 6) * this.skill.greed; }
-          }
+    let best: Move = { ...STROKES[0]!, x: r.targetX }, top = -Infinity;
+    for (const m of STROKES) for (let k = -1; k < 6; k++) {
+      const x = k < 0 ? r.targetX : -LANE + (k * LANE) / 2.5;
+      const b = { ...r.body };
+      let v = -Math.abs(x - b.x) * 0.02, t = 0, from = b.s;
+      const got = new Set<number>();
+      while (t < this.skill.look) {
+        from = b.s; b.roof = r.course.roofAt(b.s);
+        stepBody(b, t >= m.wait && t < m.wait + m.dive ? m.hold : UP, x, dt, r.rush > 0);
+        t += dt;
+        for (const i of near) {
+          if (i.s > b.s + 3) break;
+          if (i.s < from - 2 || got.has(i.id)) continue;
+          where(i, r.time + t, b.s, o);
+          if (HAZARDS.has(i.kind)) {
+            if (room(i, o, b.x, b.y, b.s) - RADIUS < 0.35) { got.add(i.id); if (!r.mighty) v -= 60 * (1.4 - t / this.skill.look); }
+          } else if (Math.hypot(o.x - b.x, o.y - b.y) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += this.worth(i) * this.skill.greed; }
         }
-        if (v > top) { top = v; best = { wait, dive, x }; }
       }
+      if (v > top) { top = v; best = { ...m, x }; }
     }
     return best;
   }

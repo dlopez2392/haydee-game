@@ -1,7 +1,9 @@
 import { boonInfo, type Boon } from './boons';
-import { BELL_V, biomeAt, Course, GATE_X, GEYSER_V, HAZARDS, itemY, type Coil, type Item } from './course';
+import { BELL_V, biomeAt, Course, GATE_X, GEYSER_V, HAZARDS, room, where, type Coil, type Item, type Spot } from './course';
 import { NO_PERKS, toolInfo, TOOLS, type Perks, type Tool, type Upgrade } from './meta';
-import { DEEP, JUMP_V, newBody, RADIUS, RIDE, stepBody, UP, type Body } from './physics';
+import type { Level } from './levels';
+import { DEEP, JUMP_V, newBody, pace, RADIUS, RIDE, stepBody, UP, type Body } from './physics';
+import { Stage } from './stage';
 
 export type GameEvent =
   | { type: 'pearl'; x: number; y: number; s: number; chain: number }
@@ -26,11 +28,18 @@ export type GameEvent =
   | { type: 'out'; vy: number } | { type: 'in'; vy: number }
   | { type: 'rush' } | { type: 'rushEnd' }
   | { type: 'biome'; index: number }
+  | { type: 'prize' | 'orb'; x: number; y: number; s: number; got: number } | { type: 'strike'; n: number }
+  | { type: 'goal' } | { type: 'won' } | { type: 'lost'; why: Lost }
   | { type: 'over' };
 
+/** Why a level was lost: no hearts left, caught from behind, or too little of what it asked for. */
+export type Lost = 'hearts' | 'caught' | 'short';
 export type Flick = 'left' | 'right' | 'up';
 export const MAX_POD = 12;
-export const RUSH_TIME = 6.5;
+export const RUSH_TIME = 5;
+export const HEARTS = 3;
+/** How far back a chaser starts, and the furthest it ever falls behind. */
+export const LEAD = 26, FAR = 38;
 const EARLY = 0.3, LATE = 0.16; // perfect-dive window around the moment you touch the water
 
 export interface Stats { pearls: number; rings: number; near: number; perfect: number; bestStreak: number; rescued: number; rushes: number; peak: number; maxPod: number; smashed: number; tricks: number; bonds: number; boons: number; barrels: number; chests: number; rides: number; tools: number }
@@ -72,6 +81,18 @@ export class Run {
   mateIn = 4;
   coil: Coil | null = null;
   stars = 0;
+  // ---- the Voyage: one level with an end
+  readonly stage: Stage | null = null;
+  hearts = HEARTS;
+  /** Star prizes taken (by their order in the level), and sparks. */
+  prizes: number[] = [];
+  orbs = 0;
+  /** How far behind the chaser is. */
+  gap = LEAD;
+  won = false;
+  lost: Lost | null = null;
+  private met = false;
+  private o: Spot = { s: 0, x: 0, y: 0 };
   private hops = 0;
   private rode = 0;
   private rodeAt = -9;
@@ -84,14 +105,20 @@ export class Run {
   private biome = 0;
   private cursor = 0;
 
-  constructor(readonly seed: number, pod = 1, readonly perks: Perks = NO_PERKS, readonly from = 0) {
-    this.course = new Course(seed);
+  constructor(readonly seed: number, pod = 1, readonly perks: Perks = NO_PERKS, readonly from = 0, readonly level: Level | null = null) {
+    this.stage = level ? new Stage(level) : null; this.course = this.stage ?? new Course(seed); this.body.base = level?.pace ?? 0;
     this.body.s = from; this.course.extend(from + 260); if (from) { this.course.prune(from + 30); this.biome = biomeAt(from); }
     if (perks.mate === 'turtle') this.shells = 1;
     if (perks.bag || perks.mate === 'octo') this.bag.push(TOOLS[seed % TOOLS.length]!.id);
     this.pod = pod;
     this.stats.maxPod = pod;
   }
+
+  static voyage(level: Level, perks: Perks = NO_PERKS): Run { return new Run(level.id, 0, perks, 0, level); }
+  /** How much of what the level asks for is in hand, and how much it takes. */
+  get got(): number { const k = this.level?.goal.kind; return k === 'rescue' ? this.stats.rescued : k === 'hoops' ? this.stats.rings : k === 'orbs' ? this.orbs : 0; }
+  get need(): number { const g = this.level?.goal; return g && 'need' in g ? g.need : 0; }
+  get progress(): number { return this.stage ? Math.max(0, Math.min(1, this.body.s / this.stage.finish)) : 0; }
 
   get mult(): number { return (1 + this.pod) * (this.rush > 0 ? 2 : 1); }
 
@@ -113,9 +140,9 @@ export class Run {
   /** A tap uses what you are carrying; empty-handed in the air, it rolls. */
   tap(): void { if (this.bag.length) this.use(); else this.roll(); }
   use(): void {
-    const id = this.bag.shift(); if (!id || this.over) return; const b = this.body, long = 1 + 0.12 * this.level('tools') + (this.perks.mate === 'octo' ? 0.4 : 0);
+    const id = this.bag.shift(); if (!id || this.over) return; const b = this.body, long = 1 + 0.12 * this.rank('tools') + (this.perks.mate === 'octo' ? 0.4 : 0);
     this.stats.tools++; this.score += 50 * this.mult;
-    if (id === 'storm') { for (const i of this.course.items) if (!i.done && HAZARDS.has(i.kind) && i.s > b.s && i.s < b.s + 80) { this.smash(i); this.earn(4); } } else this.on[id] = toolInfo(id).secs * long;
+    if (id === 'storm') { for (const i of this.course.items) if (!i.done && HAZARDS.has(i.kind) && i.s > b.s && i.s < b.s + (this.level ? 45 : 80)) { this.smash(i); this.earn(2); } } else this.on[id] = toolInfo(id).secs * long;
     this.events.push({ type: 'use', tool: id, x: b.x, y: b.y, s: b.s });
   }
   /** Takes a tool. With full pockets the oldest one goes off at once, so nothing is wasted. */
@@ -125,9 +152,9 @@ export class Run {
   get mighty(): boolean { return this.rush > 0 || this.comet || this.on.dash > 0 || this.body.ride > 0; }
   roll(): boolean { return this.trick(this.body.vx > 0.5 || (this.body.vx > -0.5 && this.stats.tricks % 2 === 0) ? 'right' : 'left'); }
 
-  level(u: Upgrade): number { return this.perks.levels[u] ?? 0; }
+  rank(u: Upgrade): number { return this.perks.levels[u] ?? 0; }
   has(b: Boon): number { return this.boons[b] ?? 0; }
-  get rushTime(): number { return RUSH_TIME * (1 + 0.25 * this.has('tide') + 0.07 * this.level('tide')); }
+  get rushTime(): number { return RUSH_TIME * (1 + 0.25 * this.has('tide')); }
   /** The Tide Gate coming up, if one is close enough to choose from. */
   get gate(): Item | null { for (const i of this.course.items) { if (i.s > this.body.s + 95) break; if (i.kind === 'gate' && !i.done && i.s > this.body.s) return i; } return null; }
   /** The three powers at a gate, left to right; ones you already hold in full are skipped. */
@@ -156,17 +183,18 @@ export class Run {
     this.fill(0.13 + 0.03 * Math.min(4, this.tricks));
     this.events.push({ type: 'perfect', streak: this.streak, tricks: this.tricks });
     this.tricks = 0;
-    const razor = this.has('razor'), b = this.body;
+    const razor = this.has('razor') + (this.perks.mate === 'drake' ? 1 : 0), b = this.body;
     if (razor) for (const i of this.course.items) if (!i.done && HAZARDS.has(i.kind) && i.s > b.s && i.s < b.s + 16 + 9 * razor && Math.abs(i.x - b.x) < 3.2 + razor) this.smash(i);
   }
 
+  private at(i: Item): Spot { return where(i, this.time, this.body.s, { s: 0, x: 0, y: 0 }); }
   private smash(i: Item): void {
     i.done = true; this.stats.smashed++; this.score += 80 * this.mult;
-    this.events.push({ type: 'smash', x: i.x, y: itemY(i, this.time), s: i.s, item: i });
+    this.events.push({ type: 'smash', ...this.at(i), item: i });
   }
 
   private fill(n: number): void {
-    if (this.rush > 0) return; if (this.perks.mate === 'drake') n *= 1.33;
+    if (this.level || this.rush > 0) return; 
     this.flow = Math.min(1, this.flow + (n >= 1 ? 1 : n / (1 + 0.16 * Math.min(8, this.stats.rushes)))); // each rush takes a little more earning
     if (this.flow >= 1) { this.flow = 0; this.rush = this.rushTime; this.stats.rushes++; this.events.push({ type: 'rush' }); }
   }
@@ -184,9 +212,10 @@ export class Run {
     const vy = b.vy, riding = b.ride > 0;
     for (const k of ['dash', 'magnet', 'bubble'] as const) if (this.on[k] > 0 && (this.on[k] -= dt) <= 0) { this.on[k] = 0; if (k === 'dash') this.safe = Math.max(this.safe, 0.7); this.events.push({ type: 'spent' }); }
     if (this.on.dash > 0) b.boost = Math.max(b.boost, 17);
+    b.roof = this.course.roofAt(b.s); if (this.level?.wind) b.push = this.gust(b.s) * this.level.wind;
     const crossed = stepBody(b, this.aim, this.targetX, dt, this.rush > 0, this.reflex);
     if (riding && b.ride <= 0) { this.launch(); this.safe = Math.max(this.safe, 0.8); this.events.push({ type: 'dismount' }); }
-    if (crossed === 'out') { b.vy *= 1 + 0.03 * this.level('spring'); this.events.push({ type: 'out', vy: b.vy }); this.launch(); this.hops = 0; }
+    if (crossed === 'out') { b.vy *= 1 + 0.03 * this.rank('spring'); this.events.push({ type: 'out', vy: b.vy }); this.launch(); this.hops = 0; }
     this.comet = b.air && this.has('comet') > 0 && b.peak > 6.4 - this.has('comet');
     if (crossed === 'in') {
       this.events.push({ type: 'in', vy });
@@ -211,14 +240,35 @@ export class Run {
     if (!this.coil) { const c = this.course.coils[0]; if (c && b.s > c.from - 45) { this.course.coils.shift(); if (b.s < c.from + 20) { this.coil = c; this.stars = 0; this.events.push({ type: 'coil', coil: c }); } } }
     else if (b.s > this.coil.to) this.endCoil();
     this.course.extend(b.s + 260);
-    this.touch(from, dt);
+    this.touch(from, dt); if (this.level && !this.over) this.referee(dt);
     if (this.cursor++ % 240 === 0) this.course.prune(b.s - 30);
   }
 
   /** The pufferfish bursts whatever you are about to swim into. */
   private pop(): void {
-    const b = this.body, t = this.course.items.find((i) => !i.done && HAZARDS.has(i.kind) && i.s > b.s + 3 && i.s < b.s + 17 && Math.abs(i.x - b.x) < i.half + 1.9 && (i.kind === 'pillar' || Math.abs(itemY(i, this.time) - b.y) < 2.6));
-    if (!t) return; this.mateIn = 9; this.events.push({ type: 'mate', x: t.x, y: itemY(t, this.time), s: t.s }); this.smash(t);
+    const b = this.body, t = this.course.items.find((i) => !i.done && HAZARDS.has(i.kind) && i.s > b.s + 3 && i.s < b.s + 17 && Math.abs(i.x - b.x) < i.half + 1.9 && (i.kind === 'pillar' || Math.abs(this.at(i).y - b.y) < 2.6));
+    if (!t) return; this.mateIn = this.level ? 16 : 11; this.events.push({ type: 'mate', ...this.at(t) }); this.smash(t);
+  }
+  /** Between -1 and 1: the wind comes in long shoves with calm between them. */
+  gust(s: number): number { const a = Math.sin(s * 0.021 + 1), b = Math.sin(s * 0.0087); return Math.max(-1, Math.min(1, a * 1.5)) * (0.55 + 0.45 * b) * Math.min(1, s / 120); }
+  /** Is the level won, lost or still open? */
+  private referee(dt: number): void {
+    const b = this.body, l = this.level!, end = this.stage!.finish;
+    if (l.chase && b.s < end) {
+      const mine = pace(b) * b.pace + b.boost + (b.ride > 0 ? 6 : 0), its = pace(b) + l.chase * (this.gap < 9 ? 0.45 : 1) + Math.max(0, b.boost) * 0.1;
+      this.gap = Math.min(FAR, this.gap + (mine - its) * dt); if (this.gap <= 0) return this.lose('caught');
+    }
+    if (this.need && !this.met) {
+      if (this.got >= this.need) { this.met = true; this.events.push({ type: 'goal' }); }
+      else { const k = l.goal.kind === 'rescue' ? 'kin' : l.goal.kind === 'hoops' ? 'ring' : 'orb'; let left = 0; for (const i of this.course.items) if (i.kind === k && !i.done && i.s > b.s - 2) left++; if (this.got + left < this.need) return this.lose('short'); }
+    }
+    if (b.s >= end) { this.won = true; this.over = true; this.events.push({ type: 'won' }); }
+  }
+  private lose(why: Lost): void { this.lost = why; this.over = true; this.events.push({ type: 'lost', why }, { type: 'over' }); }
+  /** The lap of honour: swimming on after the finish, with nothing left to hit. */
+  coast(dt: number): void {
+    const b = this.body, n = Math.max(1, Math.ceil(dt / 0.0085)); this.time += dt; b.push = 0; b.roof = 99;
+    for (let i = 0; i < n; i++) { const vy = b.vy, c = stepBody(b, this.aim, this.targetX, dt / n); if (c === 'out') this.events.push({ type: 'out', vy: b.vy }); if (c === 'in') this.events.push({ type: 'in', vy }); }
   }
   private launch(): void { this.tricks = 0; this.flutters = 0; }
   private endCoil(): void {
@@ -233,9 +283,9 @@ export class Run {
     for (const i of this.course.items) {
       if (i.done || i.s < from - 4) continue;
       if (i.s > b.s + 16) break;
-      const y = itemY(i, this.time), ds = i.s - b.s, dx = i.x - b.x, dy = y - b.y;
+      const o = where(i, this.time, b.s, this.o), y = o.y, ds = i.s - b.s, dx = o.x - b.x, dy = y - b.y;
       if (i.kind === 'pearl') {
-        const reach = Math.max(this.rush > 0 || b.ride > 0 ? 7 : 2.4, this.on.magnet > 0 ? 15 : 0, 2.4 + 2.1 * this.has('moon') + 0.36 * this.level('reach') + (this.perks.mate === 'seahorse' ? 2.2 : 0));
+        const reach = Math.max(this.rush > 0 || b.ride > 0 ? 7 : 2.4, this.on.magnet > 0 ? 15 : 0, 2.4 + 2.1 * this.has('moon') + 0.36 * this.rank('reach') + (this.perks.mate === 'seahorse' ? 2.2 : 0));
         const d = Math.hypot(dx, dy, ds);
         if (d < reach) { const k = Math.min(1, dt * (this.on.magnet > 0 ? 20 : reach > 2.4 ? 14 : 9)); i.x -= dx * k; i.y -= dy * k; }
         if (Math.abs(ds) < 1.3 && Math.hypot(dx, dy) < i.r) {
@@ -261,8 +311,15 @@ export class Run {
           }
         }
       } else if (i.kind === 'star') {
-        if (Math.hypot(dx, dy, ds) < 5) { const k = Math.min(1, dt * 5); i.x -= dx * k; i.y -= dy * k; }
-        if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) { i.done = true; this.stars++; this.score += 200 * this.mult; this.fill(0.06); this.events.push({ type: 'star', x: i.x, y: i.y, s: i.s, got: this.stars }); }
+        if (Math.hypot(dx, dy, ds) < (this.level ? 2.4 : 5)) { const k = Math.min(1, dt * 5); i.x -= dx * k; i.y -= dy * k; }
+        if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r && this.level) { i.done = true; this.prizes.push(this.stage!.prizes.indexOf(i.id)); this.events.push({ type: 'prize', x: i.x, y: i.y, s: i.s, got: this.prizes.length }); }
+        else if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) { i.done = true; this.stars++; this.score += 200 * this.mult; this.fill(0.06); this.events.push({ type: 'star', x: i.x, y: i.y, s: i.s, got: this.stars }); }
+      } else if (i.kind === 'orb') {
+        if (Math.hypot(dx, dy, ds) < 3.4) { const k = Math.min(1, dt * 6); i.x -= dx * k; i.y -= dy * k; }
+        if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) {
+          i.done = true; this.orbs++; this.events.push({ type: 'orb', x: i.x, y: i.y, s: i.s, got: this.orbs });
+          if (this.level?.boss === 'kraken' && this.orbs % 3 === 0) this.events.push({ type: 'strike', n: this.orbs / 3 });
+        }
       } else if (i.kind === 'whirl') {
         if (from < i.s && b.s >= i.s) {
           i.done = true;
@@ -285,7 +342,7 @@ export class Run {
         if (Math.abs(ds) < 1.7 && Math.hypot(dx, dy) < i.r) { const t = TOOLS[Math.floor(i.look * TOOLS.length)]!.id; i.done = true; this.score += 60 * this.mult; this.fill(0.04); this.take(t); this.events.push({ type: 'gift', tool: t, x: i.x, y: i.y, s: i.s }); }
       } else if (i.kind === 'barrel' || i.kind === 'chest') {
         if (Math.abs(ds) < 1.8 && Math.hypot(dx, dy) < i.r) {
-          const big = i.kind === 'chest', more = 1 + 0.2 * this.level('luck'), n = Math.round((big ? 30 : 6 + 4 * i.look) * more), t = big || i.phase < 6.28 * (0.07 + 0.02 * this.level('luck')) ? TOOLS[Math.floor(i.look * 3.999)]!.id : null;
+          const big = i.kind === 'chest', more = 1 + 0.2 * this.rank('luck'), n = Math.round((big ? 30 : 6 + 4 * i.look) * more), t = big || i.phase < 6.28 * (0.07 + 0.02 * this.rank('luck')) ? TOOLS[Math.floor(i.look * 3.999)]!.id : null;
           i.done = true; if (big) this.stats.chests++; else { this.stats.barrels++; b.boost = Math.min(15, b.boost + 1.5); }
           this.earn(n); this.score += (big ? 300 : 40) * this.mult; this.fill(big ? 0.15 : 0.03); if (t) this.take(t);
           this.events.push({ type: i.kind, x: i.x, y: i.y, s: i.s, n, tool: t });
@@ -299,14 +356,12 @@ export class Run {
           this.safe = Math.max(this.safe, 0.8); this.events.push({ type: 'boon', boon: id, level: this.has(id), lane, s: i.s });
         }
       } else if (HAZARDS.has(i.kind)) {
-        const hx = i.kind === 'bar' ? Math.max(0, Math.abs(dx) - i.half) : Math.abs(dx);
-        const hy = i.kind === 'pillar' ? (b.y > 8 ? 9 : 0) : dy;
-        const gap = Math.hypot(hx, hy, ds) - i.r - RADIUS;
+        const gap = room(i, o, b.x, b.y, b.s) - RADIUS;
         if (gap < 0) {
           if (this.mighty) this.smash(i);
           else if (this.safe <= 0) { i.done = true; this.hit(i, y); if (this.over) return; }
         } else if (from < i.s && b.s >= i.s) {
-          const side = Math.hypot(hx, hy) - i.r - RADIUS;
+          const side = room(i, o, b.x, b.y, o.s) - RADIUS;
           i.done = true;
           if (side < 1.15 && this.safe <= 0 && !this.mighty) {
             const n = 1 + 2 * this.has('nerve'); this.stats.near++; this.score += 30 * n * this.mult; this.fill(0.05 * (1 + this.has('nerve')));
@@ -317,12 +372,19 @@ export class Run {
     }
   }
 
+  /** Seconds of safety after a knock. */
+  get grace(): number { return 1.4 + 0.15 * this.rank('hide'); }
   private hit(i: Item, y: number): void {
+    if (this.level && (this.on.bubble > 0 || this.shells > 0)) { if (this.on.bubble > 0) this.on.bubble = 0; else this.shells--; this.safe = this.grace; this.events.push({ type: 'shield', x: this.body.x, y: this.body.y, s: this.body.s }); return; }
+    if (this.level) {
+      const b = this.body; this.hearts--; this.streak = 0; this.chain = 0; b.boost = 0; b.pace = 0.45; this.safe = this.grace;
+      this.events.push({ type: 'hit', x: i.x, y, s: i.s, lost: 0 }); if (this.hearts <= 0) this.lose('hearts'); return;
+    }
     if (this.on.bubble > 0) { this.on.bubble = 0; this.safe = 1.4; this.events.push({ type: 'shield', x: this.body.x, y: this.body.y, s: this.body.s }); return; }
     if (this.shells > 0) { this.shells--; this.safe = 1.4; this.events.push({ type: 'shield', x: this.body.x, y: this.body.y, s: this.body.s }); return; }
     const lost = Math.ceil(this.pod / 2);
     const b = this.body;
-    this.streak = 0; this.chain = 0; b.boost = 0; b.pace = 0.45; this.safe = 1.7;
+    this.streak = 0; this.chain = 0; b.boost = 0; b.pace = 0.45; this.safe = this.grace + 0.3;
     this.flow *= 0.5;
     this.events.push({ type: 'hit', x: i.x, y, s: i.s, lost });
     if (this.pod === 0) { this.over = true; this.events.push({ type: 'over' }); return; }
@@ -331,7 +393,7 @@ export class Run {
 
   /** Second wind: once per run, with a small pod and clear water ahead. */
   revive(): void {
-    this.over = false; this.revived = true; this.pod = 2; this.safe = 2.6; this.body.pace = 0.7;
+    this.over = false; this.revived = true; this.lost = null; if (this.level) { this.hearts = 2; this.gap = Math.max(this.gap, LEAD); } else this.pod = 2; this.safe = 2.6; this.body.pace = 0.7;
     for (const i of this.course.items) if (HAZARDS.has(i.kind) && i.s < this.body.s + 45) i.done = true;
   }
 }

@@ -1,4 +1,4 @@
-// Renders WAVEKIN's four sky panoramas offline: ray-marched volumetric clouds, stars, aurora.
+// Renders WAVEKIN's sky panoramas offline: ray-marched volumetric clouds, stars, aurora.
 // Doing it here means a phone gets volumetric clouds for the price of one texture read.
 //
 //   g++ -O3 -march=native -ffast-math -pthread tools/skies.cpp -o /tmp/skies && /tmp/skies out_dir [width]
@@ -54,6 +54,12 @@ static Sky skies[] = {
  {"ember",  hex(0x3a1f9c), hex(0xf0407e), hex(0xffb347), .24f, 9, 9, V{1.0f,.50f,.20f}*4.2f, .9f, hex(0xb04be0)*.62f, hex(0xff4f86)*.85f, .39f, 1.1f, 1.1f, 1.0f, 46, hex(0xff9a55), 0, .75f, hex(0xff7a70)*1.2f, 47.9f},
  {"glow",   hex(0x07073a), hex(0x1a1f8c), hex(0x18a7c9), .28f, 13, 27, V{.62f,.78f,1.0f}*1.25f, .30f, hex(0x4b3fe0)*.55f, hex(0x6a2fc0)*.50f, .31f, .75f, 1.0f, 1.0f, 40, hex(0x1b7fae), 1, .0f, hex(0x5a6cff)*.5f, 83.2f},
  {"frost",  hex(0x4a5cf0), hex(0xb79cff), hex(0xffd3ea), .30f, 12, 17, V{1.0f,.78f,.74f}*3.0f, .6f, hex(0xb4b0ff)*1.15f, hex(0xffaee0)*.98f, .37f, .85f, .9f, 1.15f, 42, hex(0xffd9ee), 0, .85f, hex(0xffe1f3)*1.1f, 121.7f},
+ {"gold",   hex(0x2468d0), hex(0x86c2ee), hex(0xffdf98), .30f, 14, 16, V{1.0f,.80f,.48f}*3.6f, .9f, hex(0xc4ccff)*1.35f, hex(0xffc890)*1.15f, .34f, 1.0f, 1.0f, 1.0f, 44, hex(0xffe8bc), 0, .55f, hex(0xfff0d0)*1.1f, 23.4f},
+ {"dusk",   hex(0x150f5c), hex(0x7a35b4), hex(0xff7a9c), .27f, -11, 6, V{1.0f,.42f,.44f}*3.0f, .8f, hex(0x6a4fd8)*.75f, hex(0xff5fa8)*.70f, .37f, 1.15f, 1.1f, .95f, 44, hex(0xff86a8), 0, .70f, hex(0xff8fc0)*.9f, 151.2f},
+ {"fog",    hex(0x8fbcc4), hex(0xbcd8d2), hex(0xf4efd6), .34f, 9, 22, V{1.0f,.94f,.80f}*1.9f, .7f, hex(0xc8dcd8)*1.05f, hex(0xa8c4c0)*1.0f, .46f, .55f, .8f, .8f, 15, hex(0xe8ecd8), 0, .40f, hex(0xffffff)*.9f, 38.8f},
+ {"storm",  hex(0x0a1626), hex(0x1f3a52), hex(0x6a9c98), .22f, -8, 24, V{.62f,.80f,.90f}*1.5f, .35f, hex(0x4a6c8c)*.80f, hex(0x243a54)*.80f, .60f, 1.25f, 1.25f, .85f, 30, hex(0x5c8c8c), 0, .0f, hex(0x5a6cff)*.5f, 207.3f},
+ {"ash",    hex(0x12050c), hex(0x5c1410), hex(0xff5c1c), .26f, 5, 11, V{1.0f,.36f,.12f}*3.4f, .9f, hex(0x54283c)*.60f, hex(0xff441a)*.70f, .50f, 1.3f, 1.2f, .95f, 30, hex(0xe04a1c), 0, .60f, hex(0xff5030)*.8f, 96.6f},
+ {"aurora", hex(0x03102a), hex(0x0b3660), hex(0x66d8c4), .26f, -12, 19, V{.60f,.95f,1.0f}*1.3f, .30f, hex(0x3f8fb0)*.55f, hex(0x2f7fa0)*.50f, .20f, .60f, 1.0f, 1.0f, 40, hex(0x4fb4a8), 1, .0f, hex(0x5a6cff)*.5f, 311.9f},
 };
 static const float LO = .8f, HI = 6.4f; // cloud layer, km
 static float density(const Sky& s, V p, bool fine) {
