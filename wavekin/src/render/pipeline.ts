@@ -67,7 +67,7 @@ export class Pipeline {
         oCol=vec4(acc,1.); }`, { ...U, t: { value: null }, inv: { value: this.inv }, sun: { value: this.sunUv }, uRushK: { value: 0 } });
     this.mFinal = pass(`${COMMON} in vec2 vU; uniform sampler2D t; uniform sampler2D bl; uniform sampler2D sf; uniform vec4 k; uniform vec4 k2; uniform vec3 tint; uniform float asp; uniform float rush;
       // k: boost, wet, under, flash   k2: exposure, saturation, fade, motion
-      vec3 drops(vec2 u,float sc,float sp){ vec2 g=vec2(u.x*asp,u.y)*sc; g.y+=uTime*sp*(.4+hash(vec2(floor(g.x),2.))); vec2 id=floor(g),f=fract(g)-.5; float h=hash(id); vec2 c=(vec2(hash(id+3.),hash(id+7.))-.5)*.46; float r=.08+.17*h*h; vec2 q=(f-c)*vec2(1.,.86); float d=length(q); float m=smoothstep(r,r*.55,d)*step(.52,h); return vec3(q/r*m,m); }
+      vec3 drops(vec2 u,float sc,float sp){ vec2 g=vec2(u.x*asp,u.y)*sc; g.y+=uTime*sp*(.4+hash(vec2(floor(g.x),2.))); vec2 id=floor(g),f=fract(g)-.5; float h=hash(id); vec2 c=(vec2(hash(id+3.),hash(id+7.))-.5)*.46; float r=.08+.17*h*h; vec2 q=(f-c)*vec2(1.,.86); float d=length(q); float m=smoothstep(r,r*.55,d)*step(.70,h); return vec3(q/r*m,m); }
       void main(){ vec2 u=vU; vec2 c=u-.5; float m=k2.w; vec2 off=vec2(0.); float dm=0.;
         if(k.y>.01){ vec3 a=drops(u,7.,.55),b=drops(u+.31,13.,.25); float w=smoothstep(0.,.5,k.y); off-=(a.xy*.055+b.xy*.028)*w; dm=(a.z+b.z*.6)*w; float sheet=smoothstep(.55,1.,k.y); off+=sheet*.022*vec2(sin(u.y*17.+uTime*9.),sin(u.x*13.+u.y*9.-uTime*13.)); }
         off+=k.z*.0022*vec2(sin(u.y*21.+uTime*2.1),cos(u.x*17.+uTime*1.7))*m; u+=off;

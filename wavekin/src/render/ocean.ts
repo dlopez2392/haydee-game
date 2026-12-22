@@ -45,7 +45,7 @@ export class Ocean {
           vec2 fine=((a.xy-.5)*.55+(b.xy-.5)*.40*smoothstep(60.,6.,d)+(c.xy-.5)*.55)*mix(.10,1.,exp(-d*.030));
           float ringFoam=0.;
           for(int i=0;i<8;i++){ float ag=uTime-uRing[i].z; if(ag<4.){ vec2 q=p-uRing[i].xy; float r=length(q)+.001; float w=(r-ag*7.5)*1.1; float e=uRing[i].w*exp(-w*w*.20)*exp(-ag*1.3); g+=q/r*sin(w*2.1)*e*.8;
-            float disc=smoothstep(ag*3.4+1.1,ag*2.0,r)*exp(-ag*1.15); ringFoam+=uRing[i].w*(disc*1.1+exp(-w*w*.5)*exp(-ag*2.)*.8); } }
+            float disc=smoothstep(ag*3.4+1.1,ag*2.0,r)*exp(-ag*1.15); ringFoam+=uRing[i].w*(disc*.62+exp(-w*w*.5)*exp(-ag*2.)*.8); } }
           vec2 G=g+fine*.62; vec3 N=normalize(vec3(-G.x,1.,-G.y)); float h=vP.y;
           float sh=shadow(vP); vec3 col; float lace=mix(a.b,b.b,.45);
           if(uCam.y>h-.02&&gl_FrontFacing){
