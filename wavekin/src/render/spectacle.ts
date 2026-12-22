@@ -31,7 +31,7 @@ export class Serpent {
           if(position.z>.5){ float k=position.z-1.; float h=(1.7+.45*sin(w*1.9))*smoothstep(0.,6.,w)*(1.-position.x); q=c+up*(r*.92+k*h)-T*k*(.9+.5*sin(w*.7-uTime*3.))+B*k*sin(w*.8-uTime*2.6)*.35; n=B; }
           vP=q; vN=n; vS=vec4(w,position.y,position.z,r); gl_Position=projectionMatrix*viewMatrix*vec4(q,1.); }`,
       fragment: /* glsl */ `in vec3 vP; in vec3 vN; in vec4 vS;
-        void main(){ vec3 V=normalize(uCam-vP),N=normalize(vN); if(dot(N,V)<0.&&vS.z>.5) N=-N; Surf s; s.N=N; s.ao=1.; s.thin=0.; s.gloss=70.; s.spec=.5; s.glow=vec3(0.);
+        void main(){ vec3 V=normalize(uCam-vP),N=normalize(vN); if(dot(N,V)<0.&&vS.z>.5) N=-N; Surf s; s.metal=0.; s.N=N; s.ao=1.; s.thin=0.; s.gloss=70.; s.spec=.5; s.glow=vec3(0.);
           if(vS.z>.5){ float k=vS.z-1.; float rib=.7+.3*sin(vS.x*9.); s.alb=mix(vec3(.23,.03,.62),mix(vec3(1.,.22,.56),vec3(1.,.55,.10),.5+.5*sin(vS.x*.35)),k)*rib; s.thin=.9; s.glow=s.alb*k*k*.7; }
           else { float a=abs(vS.y-.5)*2.; // 0 belly, 1 spine
             vec2 q=vec2(vS.x*2.1,vS.y*18.); q.x+=step(1.,mod(floor(q.y),2.))*.5; vec2 f=fract(q)-.5; float sc=length(f*vec2(1.,.9)+vec2(-.18,0.)); float scale=smoothstep(.62,.38,sc);

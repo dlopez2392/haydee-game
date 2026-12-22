@@ -32,3 +32,4 @@ def render(kit, out):
     l = bpy.data.objects.new("s", bpy.data.lights.new("s", "SUN")); l.data.energy = 3.5; l.rotation_euler = (.7, .3, .5); sc.collection.objects.link(l)
     sc.render.resolution_x = 1300; sc.render.resolution_y = int(1300 * rows * 2.4 / (per * 2.5)); sc.render.filepath = os.path.join(out, "kit.png")
     bpy.ops.render.render(write_still=True)
+

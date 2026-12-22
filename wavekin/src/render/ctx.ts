@@ -13,7 +13,7 @@ export const U = {
   uShadow: { value: null as THREE.Texture | null }, uShadowM: { value: new THREE.Matrix4() }, uShadowK: { value: 1 },
   uSide: { value: 0 }, uRush: { value: 0 }, uScene: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) },
   uProj: { value: new THREE.Matrix4() }, uView: { value: new THREE.Matrix4() }, uWater: { value: null as THREE.Texture | null },
-  uRing: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uHero: { value: v() }, uSSR: { value: 1 }, uFoam: { value: v() },
+  uRing: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uHero: { value: v() }, uSSR: { value: 1 }, uFoam: { value: v() }, uSurface: { value: null as THREE.Texture | null }, uDetail: { value: 1 },
 };
 
 export const LAYER = { opaque: 0, water: 1, clear: 2, shadow: 3 } as const;

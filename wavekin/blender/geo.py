@@ -10,6 +10,9 @@ from mathutils.bvhtree import BVHTree
 
 rng = np.random.default_rng(7)
 
+# the surface library: must match tools/materials.py and MAT in src/render/glsl.ts
+SURFACES = dict(none=0, wood=1, metal=2, scales=3, skin=4, stone=5, coral=6, shell=7, fin=8, ice=9, rope=10, plank=11, eye=12)
+
 
 def hexc(h):
     h = h.lstrip("#")
@@ -71,17 +74,23 @@ def ridge(p, octaves=4):
 
 
 class Geo:
-    def __init__(self, v, f, col=(1, 1, 1), sway=0.0, glow=0.0):
+    def __init__(self, v, f, col=(1, 1, 1), sway=0.0, glow=0.0, mat=None):
         self.v = np.asarray(v, float).reshape(-1, 3)
         self.f = [tuple(int(i) for i in q) for q in f]
         n = len(self.v)
         self.c = np.broadcast_to(np.asarray(col, float), (n, 3)).copy()
         self.s = np.broadcast_to(np.asarray(sway, float), (n,)).copy()
         self.g = np.broadcast_to(np.asarray(glow, float), (n,)).copy()
+        self.m = np.full(n, -1 if mat is None else SURFACES[mat])  # surface, -1 until the asset decides
+        self.w = np.full(n, -1.0)  # wear, measured from the shape; for eyes, the hue of the iris
+
+    def of(self, mat):
+        self.m[:] = SURFACES[mat]
+        return self
 
     def copy(self):
         o = Geo(self.v.copy(), self.f)
-        o.c, o.s, o.g = self.c.copy(), self.s.copy(), self.g.copy()
+        o.c, o.s, o.g, o.m, o.w = self.c.copy(), self.s.copy(), self.g.copy(), self.m.copy(), self.w.copy()
         return o
 
     def move(self, x=0, y=0, z=0):
@@ -130,7 +139,7 @@ def join(*parts):
     for p in parts:
         flat += p if isinstance(p, list) else [p]
     o = Geo(np.concatenate([p.v for p in flat]), [])
-    o.c, o.s, o.g = (np.concatenate([getattr(p, k) for p in flat]) for k in "csg")
+    o.c, o.s, o.g, o.m, o.w = (np.concatenate([getattr(p, k) for p in flat]) for k in "csgmw")
     k = 0
     for p in flat:
         o.f += [tuple(i + k for i in q) for q in p.f]
@@ -199,7 +208,7 @@ def decimate(g, target):
     m = ob.modifiers.new("d", "DECIMATE")
     m.ratio = min(1.0, target / max(1, len(g.tris())))
     ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-    out = Geo([tuple(q.co) for q in ev.vertices], [tuple(p.vertices) for p in ev.polygons])
+    out = Geo([tuple(q.co) for q in ev.vertices], [tuple(p.vertices) for p in ev.polygons]); out.m[:] = np.bincount(g.m + 1).argmax() - 1
     bpy.data.objects.remove(ob)
     return out
 
@@ -236,6 +245,13 @@ def bake_ao(g, rays=48, reach=None, ground=None, floor=.25):
     return floor + (1 - floor) * np.clip(ao, 0, 1) ** 1.2
 
 
+def wear(g):
+    """How far each vertex stands proud of its neighbours: 1 on sharp edges, 0 in corners, .5 on the flat."""
+    t = g.tris(); e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0); e = np.concatenate([e, e[:, ::-1]]); n = g.normals()
+    d = g.v[e[:, 0]] - g.v[e[:, 1]]; k = (n[e[:, 0]] * d).sum(1) / np.maximum(np.linalg.norm(d, axis=1), 1e-9)
+    s, c = np.zeros(len(g.v)), np.zeros(len(g.v)); np.add.at(s, e[:, 0], k); np.add.at(c, e[:, 0], 1); return np.clip(.5 + s / np.maximum(c, 1) * 1.1, 0, 1)
+
+
 def split_normals(g, ao, crease):
     """Returns triangle-indexed arrays with hard edges where faces meet at more than `crease` degrees."""
     t = g.tris()
@@ -246,7 +262,7 @@ def split_normals(g, ao, crease):
     t, fn, area = t[keep], fn[keep], area[keep]
     unit = fn / area[:, None]
     if crease >= 180:
-        return g.v, g.normals(), g.c, ao, g.s, g.g, t
+        return g.v, g.normals(), g.c, ao, g.s, g.g, t, g.m, g.w
     cosc = math.cos(math.radians(crease))
     inc = [[] for _ in range(len(g.v))]
     for k, q in enumerate(t):
@@ -262,4 +278,4 @@ def split_normals(g, ao, crease):
                 key[kk] = len(out); out.append((i, nn))
             idx[k, j] = key[kk]
     src = np.array([o[0] for o in out])
-    return g.v[src], np.array([o[1] for o in out]), g.c[src], ao[src], g.s[src], g.g[src], idx
+    return g.v[src], np.array([o[1] for o in out]), g.c[src], ao[src], g.s[src], g.g[src], idx, g.m[src], g.w[src]

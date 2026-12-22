@@ -30,5 +30,5 @@ for (const [name, skill] of Object.entries(SKILLS)) {
   }
   const q = [...life].sort((a, b) => a - b);
   console.log(`${name.padEnd(7)} run ${med(life).toFixed(0)}s (quartiles ${q[RUNS >> 2]!.toFixed(0)}-${q[(RUNS * 3) >> 2]!.toFixed(0)}) | first hit ${med(firstHit).toFixed(0)}s | score ${med(score).toFixed(0)} | best pod ${med(pod)} | per minute: ${med(leaps).toFixed(0)} leaps, ${med(pearls).toFixed(0)} pearls, ${med(big).toFixed(0)} big rewards, ${med(rushes).toFixed(1)} rushes | longest gap with nothing good ${med(dry).toFixed(1)}s`);
-  console.log(`        per minute: ${['near', 'perfect', 'trick', 'whirl', 'geyser', 'bell', 'plate', 'boon', 'hit', 'shield'].map((k) => `${k} ${(((seen[k] ?? 0) / time) * 60).toFixed(1)}`).join(', ')} | serpent met ${coils}, befriended ${bonds} | in Tide Rush ${((rushT / time) * 100).toFixed(0)}% of the time`);
+  console.log(`        per minute: ${['near', 'perfect', 'trick', 'whirl', 'geyser', 'bell', 'plate', 'gift', 'use', 'barrel', 'chest', 'manta', 'boon', 'hit', 'shield'].map((k) => `${k} ${(((seen[k] ?? 0) / time) * 60).toFixed(1)}`).join(', ')} | serpent met ${coils}, befriended ${bonds} | in Tide Rush ${((rushT / time) * 100).toFixed(0)}% of the time`);
 }

@@ -3,6 +3,7 @@ import { BIOME_LENGTH, HAZARDS, itemY, type Item } from '../core/course';
 import { Rng } from '../core/rng';
 import { Run, type GameEvent } from '../core/run';
 import { boonInfo } from '../core/boons';
+import { toolInfo, TOOLS, type Mate } from '../core/meta';
 import { BIOME_LIST, sunDir, type Biome, type Decor } from './biomes';
 import { LAYER, U } from './ctx';
 import { bubbleMaterial, P, Particles, Splashes, Trails } from './fx';
@@ -19,15 +20,19 @@ const PLANT: Look = { bump: 0.25, gloss: 26, spec: 0.16, thin: 0.45, anim: 'plan
 const STONE: Look = { bump: 0.6, gloss: 26, spec: 0.16, shadow: true };
 const GEM: Look = { gloss: 90, spec: 0.8, thin: 0.9, irid: 0.45 };
 const ICE: Look = { bump: 0.2, gloss: 70, spec: 0.55, thin: 0.55, shadow: true };
-const MODELS: Record<string, [number, Look]> = {
+export const MODELS: Record<string, [number, Look]> = {
   staghorn: [80, PLANT], fan: [70, PLANT], tubes: [50, PLANT], brain: [60, { ...PLANT, anim: 'none', bump: 0.5 }], table: [50, PLANT], anemone: [90, { ...PLANT, thin: 0.7 }],
   kelp: [50, { ...PLANT, bump: 0, thin: 1, doubleSide: true }], grass: [150, { ...PLANT, bump: 0, thin: 0.8, doubleSide: true }], starfish: [30, { ...PLANT, anim: 'none' }], boulder: [60, { bump: 1, gloss: 10, spec: 0.05 }],
   stack: [40, ROCK], stack2: [40, ROCK], arch: [5, ROCK], island: [10, { ...ROCK, shadow: false }], spire: [20, { ...ROCK, shadow: false }],
   column: [60, STONE], fallen: [30, STONE], gate: [6, STONE], crystal: [60, GEM], cspire: [50, { ...GEM, shadow: true }], berg: [50, ICE], bigberg: [12, { ...ICE, shadow: false }], slab: [14, ICE],
   log: [14, { ...ROCK, bump: 0.8 }], urchin: [40, { gloss: 60, spec: 0.5, glow: 2.6, shadow: true }], jelly: [36, { anim: 'jelly', gloss: 60, spec: 0.4, thin: 1, glow: 1.5, blend: 'alpha', doubleSide: true }],
-  pearl: [130, { gloss: 150, spec: 1, irid: 0.10, thin: 0.3, emit: 0.16 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
+  pearl: [130, { gloss: 260, spec: 1, irid: 0.30, thin: 0.3, emit: 0.22 }], ring: [10, { gloss: 80, spec: 0.9, glow: 2.4, emit: 0.7, shadow: true }],
   star: [6, { gloss: 90, spec: 0.9, glow: 1.2, emit: 0.5, shadow: true }], lily: [5, { gloss: 40, spec: 0.3, thin: 0.8, glow: 1.6, shadow: true, doubleSide: true }], plate: [8, { ...ICE, bump: 0.08, glow: 1.6 }],
   serpent: [1, { gloss: 60, spec: 0.55, thin: 0.35, glow: 1.6, emit: 0.35, anim: 'mane', irid: 0.12, doubleSide: true, shadow: true }],
+  barrel: [26, { gloss: 90, spec: 0.5, glow: 1, shadow: true }], chest: [3, { gloss: 160, spec: 0.7, glow: 1, shadow: true }], lid: [3, { gloss: 160, spec: 0.7, glow: 1, shadow: true }],
+  manta: [3, { anim: 'flap', gloss: 50, spec: 0.5, thin: 0.3, glow: 1.8, irid: 0.12, shadow: true }],
+  ...Object.fromEntries(['turtle', 'puffer', 'seahorse', 'octo', 'raylet', 'drake'].map((m) => [m, [2, { anim: 'paddle', gloss: 55, spec: 0.5, thin: 0.25, glow: 1.3, tile: 3.2, solid: true, shadow: true }] as [number, Look]])),
+  ...Object.fromEntries(['tdash', 'tmagnet', 'tstorm', 'tbubble'].map((m) => [m, [5, { gloss: 140, spec: 0.8, glow: 0.9, tile: 2.2 }] as [number, Look]])),
   fish: [110, { anim: 'fish', gloss: 50, spec: 0.5, irid: 0.3, doubleSide: true }], whale: [2, { anim: 'whale', gloss: 40, spec: 0.35, bump: 0.15, shadow: true }], gull: [14, { anim: 'gull', thin: 0.6, doubleSide: true }],
 };
 /** Models with a cheap twin for the distance, and how many grid cells the twin keeps. */
@@ -61,6 +66,11 @@ export class View {
   private shake = 0; private punch = 0; private wet = 0; private flash = 0; private hurt = 0; private ringNext = 0; private trailT = 0; private gold = 0; private blink = 2;
   private lostPod: { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; c: number; a: number }[] = [];
   private whaleT = -1; private whaleX = 26; private whaleS = 0; private whaleNext = 240;
+  /** The friend swimming beside you, or null. */
+  mate: Mate | null = null; private mateAt = new THREE.Vector3(1.6, 0, 0); private mateSide = 1; private lunge: { t: number; x: number; y: number; s: number } | null = null;
+  /** On the friends page the friend swims up to the camera. */
+  star = false; private starred = 0;
+  private leaving = 0; private rideX = 0;
   private podShown = 1; private podPop = 0;
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private E = new THREE.Euler(0, 0, 0, 'YXZ'); private V = new THREE.Vector3(); private Sc = new THREE.Vector3();
   private radius = new Map<string, number>();
@@ -73,7 +83,7 @@ export class View {
     for (const [name, cells] of Object.entries(FAR_TWIN)) { const [cap, look] = MODELS[name]!, b = new Batch(coarse(kit.get(name)!, cells), cap, { ...look, bump: look.bump ? look.bump * 0.5 : 0 }); this.batches.set(`${name}~`, b); this.scene.add(b.mesh); }
     for (const [name, g] of kit) { g.computeBoundingSphere(); this.radius.set(name, g.boundingSphere!.radius + g.boundingSphere!.center.length()); }
     this.hero = new Hero(kit.get('kin')!); this.pod = new Pod(kit.get('kinlet')!, 24);
-    this.bubbles = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 10); this.bubbles.frustumCulled = false; this.bubbles.layers.set(LAYER.clear);
+    this.bubbles = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 16); this.bubbles.frustumCulled = false; this.bubbles.layers.set(LAYER.clear);
     this.shell = new THREE.InstancedMesh(kit.get('bubble')!, bubbleMaterial(), 1); this.shell.frustumCulled = false; this.shell.layers.set(LAYER.clear); this.shell.visible = false;
     this.scene.add(this.serpent.body, this.whirls.mesh, this.geysers.mesh, this.gate.group, this.shell);
     this.scene.add(this.hero.mesh, this.pod.mesh, this.ocean.surface, this.ocean.bed, this.ocean.sky, this.bubbles, this.particles.mesh, this.trails.mesh, this.splashes.mesh);
@@ -93,6 +103,10 @@ export class View {
     const [c, w] = await Promise.all([L.loadAsync(`${this.base}assets/caustic.jpg`), L.loadAsync(`${this.base}assets/water.png`)]);
     for (const t of [c, w]) { t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
     U.uCaus.value = c; U.uWater.value = w;
+    // the surface library: a strip of square tiles becomes the layers of one array texture
+    const strip = await new THREE.ImageLoader().loadAsync(`${this.base}assets/surface.webp`), n = strip.width, layers = Math.round(strip.height / n), g = Object.assign(document.createElement('canvas'), { width: n, height: strip.height }).getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(strip, 0, 0); const arr = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, n, strip.height).data.buffer), n, n, layers);
+    arr.wrapS = arr.wrapT = THREE.RepeatWrapping; arr.minFilter = THREE.LinearMipmapLinearFilter; arr.magFilter = THREE.LinearFilter; arr.generateMipmaps = true; arr.anisotropy = 4; arr.needsUpdate = true; U.uSurface.value = arr;
   }
 
   /** Blends lighting, water and sky between the themes around distance s. */
@@ -154,12 +168,12 @@ export class View {
     for (const i of list) {
       if (i.s < s - 14) continue; if (i.s > s + NEAR_VIEW) break;
       if (i.kind === 'gate') continue;
-      const pick = !HAZARDS.has(i.kind) && i.kind !== 'bell' && i.kind !== 'geyser';
+      const pick = !HAZARDS.has(i.kind) && i.kind !== 'bell' && i.kind !== 'geyser' && i.kind !== 'chest';
       if (i.done && (pick || (i as Item & { gone?: boolean }).gone)) continue;
       const b = BIOME_LIST[Math.floor(i.s / BIOME_LENGTH) % 4]!, z = -i.s, y = itemY(i, t); const rise = Math.min(1, (s + NEAR_VIEW - i.s) / 24);
       const near = Math.abs(y) < 1.6 ? waveHeight(i.x, z, t) * (1 - Math.abs(y) / 1.6) : 0;
       switch (i.kind) {
-        case 'pearl': this.place('pearl', i.x, y + near, z, 1.08 * this.clear(i.x, y, z) * rise * (1 + 0.08 * Math.sin(t * 5 + i.phase)), 0, t * 2 + i.phase, 0, 1.35, 0.62, 0.10); break;
+        case 'pearl': this.place('pearl', i.x, y + near, z, 1.08 * this.clear(i.x, y, z) * rise * (1 + 0.08 * Math.sin(t * 5 + i.phase)), 0, t * 2 + i.phase, 0, ...(y < 0 ? [2.3, 0.98, 0.5] as const : [1.42, 0.92, 0.42] as const)); break;
         case 'ring': this.place('ring', i.x, y + near, z, rise * (1 + 0.04 * Math.sin(t * 4)), 0, 0, t * 0.9 + i.phase, 1.35, 1.1, 0.9, 1); break;
         case 'star': { const p = 1 + 0.08 * Math.sin(t * 6 + i.phase); this.place('star', i.x, y, z, 1.15 * p * rise, 0, t * 2.4 + i.phase, 0.12, 1.4, 1.1, 0.8, 1); if (Math.random() < 0.25) this.particles.emit(P.star, i.x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3, z, 0, 0, 0, 0.35, 0.6, 1, 0.85, 0.3); break; }
         case 'whirl': this.whirls.add(i.x, y, z, 0.95 * rise, Math.min(1, (i.s - s + 2) / 5)); break;
@@ -169,8 +183,20 @@ export class View {
         case 'kin': {
           this.E.set(Math.sin(t * 2 + i.phase) * 0.3, Math.PI + Math.sin(t * 0.9 + i.phase) * 0.7, Math.sin(t * 1.4 + i.phase) * 0.3); this.Q.setFromEuler(this.E);
           this.pod.add(this.M.compose(this.V.set(i.x, y + near, z), this.Q, this.Sc.setScalar(0.62 * rise)), Math.floor(i.look * 12), t * 9 + i.phase, 0.7, 0, 0.25);
-          if (nb < 10) this.bubbles.setMatrixAt(nb++, this.M.compose(this.V.set(i.x, y + near, z), this.Q.identity(), this.Sc.setScalar(1.3 * rise))); break;
+          if (nb < 16) this.bubbles.setMatrixAt(nb++, this.M.compose(this.V.set(i.x, y + near, z), this.Q.identity(), this.Sc.setScalar(1.3 * rise))); break;
         }
+        case 'gift': {
+          const m = `t${TOOLS[Math.floor(i.look * TOOLS.length)]!.id}`; this.place(m, i.x, y + near, z, 0.92 * rise * (1 + 0.06 * Math.sin(t * 5 + i.phase)), 0.1, Math.sin(t * 1.8 + i.phase) * 0.7, 0, 1.25, 1.25, 1.25, 1);
+          if (nb < 16) this.bubbles.setMatrixAt(nb++, this.M.compose(this.V.set(i.x, y + near, z), this.Q.identity(), this.Sc.setScalar(1.5 * rise * (0.4 + 0.6 * this.clear(i.x, y, z))))); break;
+        }
+        case 'barrel': this.place('barrel', i.x, waveHeight(i.x, z, t) * 0.85 + 0.25 + 0.08 * Math.sin(t * 2 + i.phase), z, 1.12 * rise, Math.sin(t * 1.3 + i.phase) * 0.16, i.look * TAU, Math.cos(t * 1.1 + i.phase) * 0.16, 1.15, 1.15, 1.15, 1); break;
+        case 'chest': {
+          const open = i.done ? 1 : THREE.MathUtils.smoothstep(s + 24 - i.s, 0, 16), base = y - 1.05, k = 1.3, floor = seabed(i.x, z); this.Q.identity();
+          this.batches.get('boulder')!.add(this.M.compose(this.V.set(i.x, (floor + base) / 2 - 0.25, z), this.Q, this.Sc.set(2, (base - floor + 0.4) / 2.12, 1.9)), b.rock[0], b.rock[1], b.rock[2], 0);
+          this.place('chest', i.x, base, z, k * rise, 0, Math.PI, 0, 1.35, 1.1, 1, i.done ? 0.2 : 1.3); this.place('lid', i.x, base + 0.98 * k, z - 0.78 * k, k * rise, open * 1.95, Math.PI, 0, 1.35, 1.1, 1, 1);
+          if (!i.done && open > 0.2 && Math.random() < 0.5) this.particles.emit(P.star, i.x + (Math.random() - 0.5) * 2.4, base + 1.4, z + (Math.random() - 0.5), 0, 2.5 + Math.random() * 2, 0, 0.45, 0.8, 1.3, 1, 0.4); break;
+        }
+        case 'manta': this.place('manta', i.x, waveHeight(i.x, z, t) * 0.6 + 0.35, z, 1.05 * rise, 0.05 * Math.sin(t * 2), 0, 0.08 * Math.sin(t * 1.4), 1.25, 1.25, 1.25, 1); if (Math.random() < 0.2) this.particles.emit(P.star, i.x + (Math.random() - 0.5) * 6, 1 + Math.random() * 1.6, z, 0, 0.6, 0, 0.5, 0.7, 0.5, 1.2, 1.1); break;
         case 'pillar': { const m = b.pillars[Math.floor(i.look * b.pillars.length)]!; const c = m === 'cspire' ? BABY_COLOURS[[0, 3, 5][Math.floor(i.look * 3)]!]! : null; this.place(m, i.x, 0, z, 1, 0, i.look * TAU, 0, c ? c.r : b.rock[0], c ? c.g : b.rock[1], c ? c.b : b.rock[2], b.glow); break; }
         case 'bar': this.place(b.bar, i.x, waveHeight(i.x, z, t) * 0.7, z, 1, Math.sin(t * 0.8 + i.phase) * 0.12, (i.look - 0.5) * 0.22, Math.sin(t * 1.1 + i.phase) * 0.05, b.rock[0], b.rock[1], b.rock[2], b.glow); break;
         case 'mine': this.place('urchin', i.x, y, z, 0.98 * (1 + 0.05 * Math.sin(t * 6 + i.phase)), t * 0.6 + i.phase, t * 0.4, 0, 1, 1, 1, 1 + 0.6 * Math.sin(t * 6 + i.phase)); break;
@@ -199,6 +225,18 @@ export class View {
       case 'ring': burst(26, e.x, e.y, z, 8, P.spark, new THREE.Color('#ffd23f'), 0.17, 0.7); burst(6, e.x, e.y, z, 5, P.star, new THREE.Color('#8ffff0'), 0.6, 0.6); this.punch = Math.max(this.punch, 0.6); if (e.y > 1.5) this.twirl(1); break;
       case 'rescue': burst(16, e.x, e.y, z, 5, P.spark, null, 0.16, 0.8); burst(10, e.x, e.y, z, 4, P.star, null, 0.6, 0.8); if (e.y < 0) burst(14, e.x, e.y, z, 4, P.bubble, null, 0.14, 1.4); this.podPop = 1; break;
       case 'star': burst(26, e.x, e.y, z - 3, 9, P.spark, new THREE.Color('#ffc21f'), 0.17, 0.7); burst(5, e.x, e.y, z - 5, 7, P.star, new THREE.Color('#ffe27a'), 0.6, 0.6); this.punch = 1; this.flash = 0.25; break;
+      case 'gift': { const c = new THREE.Color(toolInfo(e.tool).colour); burst(20, e.x, e.y, z, 6, P.bubble, null, 0.16, 0.9); burst(18, e.x, e.y, z, 8, P.spark, c, 0.18, 0.6); burst(4, e.x, e.y, z, 4, P.star, c, 0.7, 0.6); this.punch = Math.max(this.punch, 0.4); break; }
+      case 'barrel': for (let i = 0; i < 20; i++) { const a = R() * TAU, v = 3 + R() * 7; p.emit(P.drop, e.x, 0.4 + R(), z, Math.cos(a) * v, 4 + R() * 8, Math.sin(a) * v - 13, 0.14 + R() * 0.16, 0.9, 1.6, 0.75, 0.3); } burst(16, e.x, 0.8, z, 9, P.spark, new THREE.Color('#ffe27a'), 0.24, 0.8); this.ring(e.x, z, 0.8); this.shake = Math.max(this.shake, 0.22); this.punch = Math.max(this.punch, 0.35); break;
+      case 'chest': burst(46, e.x, e.y + 0.8, z, 12, P.spark, new THREE.Color('#ffc21f'), 0.3, 1.1); burst(10, e.x, e.y + 0.8, z, 8, P.star, new THREE.Color('#fff0a0'), 0.9, 0.9); burst(20, e.x, e.y, z, 5, P.bubble, null, 0.18, 1.5); this.punch = 1; this.flash = 0.35; break;
+      case 'manta': this.splash(e.x, z, 1.3, 22); this.punch = 1; burst(20, e.x, 1, z, 8, P.star, new THREE.Color('#5dffef'), 0.6, 0.8); this.rideX = run.body.x; break;
+      case 'dismount': this.leaving = 0.001; this.tumble(1); this.punch = 0.8; break;
+      case 'use': {
+        const c = new THREE.Color(toolInfo(e.tool).colour); burst(40, e.x, e.y, z, 13, P.spark, c, 0.24, 0.8); this.punch = 1;
+        if (e.tool === 'storm') { this.flash = 1; this.shake = 0.8; } else if (e.tool === 'dash') { this.twirl(1); this.shake = Math.max(this.shake, 0.4); } else if (e.tool === 'bubble') this.shellPop = 1; break;
+      }
+      case 'mate': this.lunge = { t: 0, x: e.x, y: e.y, s: e.s }; break;
+      case 'jump': if (e.y < -0.6) burst(16, e.x, e.y, z, 5, P.bubble, null, 0.14, 0.9); this.punch = Math.max(this.punch, 0.25); break;
+      case 'spent': break;
       case 'whirl': burst(7, e.x, e.y, z, 6, P.spark, new THREE.Color('#7dfff2'), 0.13, 0.5); this.punch = Math.max(this.punch, 0.35); break;
       case 'geyser': this.splash(e.x, z, 1.5, 24); this.punch = 1; this.shake = Math.max(this.shake, 0.4); this.twirl(1); burst(22, e.x, 1, z, 8, P.mist, new THREE.Color('#ffe2c8'), 1.5, 0.9); break;
       case 'bell': this.lilies.push({ x: e.x, s: e.s, t: 0 }); this.ring(e.x, z, 1.3); burst(26, e.x, 0.8, z, 8, P.spark, new THREE.Color('#ffb0e8'), 0.17, 0.8); burst(6, e.x, 1, z, 5, P.star, new THREE.Color('#ffe45c'), 0.7, 0.7); this.punch = 0.7; this.tumble(1); break;
@@ -241,7 +279,7 @@ export class View {
     return null;
   }
   wear(s: Skin): void { this.hero.wear(s); }
-  reset(): void { this.hist.length = 0; this.decorKey = ''; this.camY = 2.2; this.side = 1; this.lostPod.length = 0; this.trails.reset(); this.particles.clear(); this.whaleT = -1; this.whaleNext = 240; this.hurt = this.flash = this.shake = this.spin = this.gold = this.wet = this.flip = this.burn = this.shellPop = 0; this.podShown = 1; this.serpent.stop(); this.gate.hide(); this.lilies.length = 0; }
+  reset(): void { this.hist.length = 0; this.decorKey = ''; this.camY = 2.2; this.side = 1; this.lostPod.length = 0; this.trails.reset(); this.particles.clear(); this.whaleT = -1; this.whaleNext = 240; this.hurt = this.flash = this.shake = this.spin = this.gold = this.wet = this.flip = this.burn = this.shellPop = this.leaving = 0; this.lunge = null; this.podShown = 1; this.serpent.stop(); this.gate.hide(); this.lilies.length = 0; }
 
   /** Advances visuals and draws a frame. `run` is null on the menu. */
   frame(pose: Pose, run: Run | null, dt: number, aspect: number, dead = 0): void {
@@ -283,10 +321,11 @@ export class View {
     this.whirls.end(); this.geysers.end();
     if (this.serpent.active) { this.serpent.update(s, pose.speed, !run || !run.coil, this.time, dt); if (this.serpent.active) this.batches.get('serpent')!.add(this.serpent.pose, 1, 1, 1, 1); }
     const door = run?.gate; if (door && run) this.gate.show(run.offers(door), door.s, Run.lane(pose.x), pose.y, door.s - s, dt); else this.gate.hide();
-    this.shellPop = Math.max(0, this.shellPop - dt * 2.5); const shells = run ? run.shells : 0; this.shell.visible = !dead && (shells > 0 || this.shellPop > 0); if (this.shell.visible) this.shell.setMatrixAt(0, this.M.compose(this.V.set(pose.x, hy, -s), this.Q.identity(), this.Sc.setScalar(1.55 + this.shellPop * 2.2 + 0.05 * Math.sin(this.time * 5)))), (this.shell.instanceMatrix.needsUpdate = true);
-    this.burn = ease(this.burn, run?.comet ? 1 : 0, 9, dt); if (this.burn > 0.3 && Math.random() < dt * 90) this.particles.emit(P.spark, pose.x + (Math.random() - 0.5) * 1.2, hy + (Math.random() - 0.5) * 1.2, -s + 1, (Math.random() - 0.5) * 3, Math.random() * 3, 4, 0.34, 0.5, 1, 0.45 + Math.random() * 0.4, Math.random() * 0.8);
+    this.shellPop = Math.max(0, this.shellPop - dt * 2.5); const shells = run ? run.shells : 0; this.shell.visible = !dead && (shells > 0 || (!!run && run.on.bubble > (Math.sin(this.time * 20) > 0 ? 1.6 : 0)) || this.shellPop > 0); if (this.shell.visible) this.shell.setMatrixAt(0, this.M.compose(this.V.set(pose.x, hy, -s), this.Q.identity(), this.Sc.setScalar(1.55 + this.shellPop * 2.2 + 0.05 * Math.sin(this.time * 5)))), (this.shell.instanceMatrix.needsUpdate = true);
+    this.burn = ease(this.burn, run && (run.comet || run.on.dash > 0) ? 1 : 0, 9, dt); if (this.burn > 0.3 && Math.random() < dt * 90) this.particles.emit(P.spark, pose.x + (Math.random() - 0.5) * 1.2, hy + (Math.random() - 0.5) * 1.2, -s + 1, (Math.random() - 0.5) * 3, Math.random() * 3, 4, 0.34, 0.5, 1, 0.45 + Math.random() * 0.4, Math.random() * 0.8);
     this.life(s, this.time, b);
     if (this.whaleT >= 0) { const d = 4.6, k = (this.whaleT += dt) / d, z = -(this.whaleS + this.whaleT * 13), y = -13 + 50 * k * (1 - k) * 1.72; const vy = (50 * 1.72 * (1 - 2 * k)) / d; const was = this.whaleT - dt; const yw = -13 + 50 * (was / d) * (1 - was / d) * 1.72; if ((yw < 0) !== (y < 0)) { for (let i = 0; i < 4; i++) this.splashes.add(this.whaleX + (i - 1.5) * 2.4, z + (i % 2) * 3, this.time, 3.2); this.ring(this.whaleX, z, 3); } this.place('whale', this.whaleX, y, z, 1.15, Math.atan2(vy, 13) * 0.8, this.whaleX > 0 ? 0.35 : -0.35, k * 1.4 * Math.sign(this.whaleX), 1, 1, 1, b.glow); if (k >= 1) this.whaleT = -1; }
+    this.friends(pose, hy, run, dt, dead);
     for (const x of this.batches.values()) x.end(); this.pod.end();
     // ribbons
     this.trailT += dt; if (this.trailT > 1 / 60) { this.trailT = 0; h.updateMatrixWorld(); const heads = [-1, 1, 0].map((k) => new THREE.Vector3(k * 1.55, 0.05 + (k ? this.finSpread * 0.35 : 0), k ? 0.4 : 1.5).applyMatrix4(h.matrixWorld)); const w = rush || this.burn > 0.4 ? 0.34 : this.spin || this.flip ? 0.16 : pose.air ? 0.055 : Math.abs(pose.vy) > 5 ? 0.045 : 0; this.trails.push(heads, [w, w, rush ? 0.6 : run && run.body.boost > 3 ? 0.16 : 0], this.cam.position, 0); }
@@ -301,6 +340,18 @@ export class View {
     this.pipe.render(this.scene, this.cam, h.position);
   }
 
+  /** The manta underneath and the friend alongside. */
+  private friends(p: Pose, hy: number, run: Run | null, dt: number, dead: number): void {
+    if (run && run.body.ride > 0) { this.rideX = p.x; this.place('manta', p.x, hy - 0.72, -p.s + 0.25, 1.05, this.pitch * 0.7, this.yaw * 0.6, this.roll * 0.8, 1.25, 1.25, 1.25, 1.2); if (Math.random() < dt * 40) this.particles.emit(P.star, p.x + (Math.random() - 0.5) * 6.5, hy - 0.8, -p.s + 1.5, 0, -0.5, 6, 0.4, 0.7, 0.5, 1.2, 1.1); this.leaving = 0; }
+    else if (this.leaving > 0) { this.leaving += dt; const k = this.leaving; this.place('manta', this.rideX + k * k * 5, 3.5 + 5 * k - 11 * k * k, -p.s - k * 9, 1.05, 0.5 - k * 1.3, -0.3, -k * 0.7, 1.25, 1.25, 1.25, 1.2); if (k > 1.4) this.leaving = 0; }
+    if (run && run.on.magnet > 0 && Math.random() < dt * 60) { const a = Math.random() * TAU; this.particles.emit(P.spark, p.x + Math.cos(a) * 3, hy + Math.sin(a) * 3, -p.s - 2, -Math.cos(a) * 6, -Math.sin(a) * 6, 0, 0.13, 0.45, 1.2, 0.5, 0.7); }
+    if (!this.mate || dead > 0) return;
+    if (p.x > 3.2) this.mateSide = -1; else if (p.x < -3.2) this.mateSide = 1;
+    const m = this.mateAt, bob = Math.sin(this.time * 2.6) * 0.16; const q = (this.starred = ease(this.starred, !run && this.star ? 1 : 0, 5, dt)); m.x = ease(m.x, p.x + (run ? this.mateSide * 1.75 : -0.75 + q * 1.55), 7, dt); m.y = ease(m.y, hy * (1 - q) + (run ? 0.55 : 0.95 + q * 0.3), 9, dt); let x = m.x, y = m.y + bob, z = -p.s + (run ? -0.35 : 0.9 - q * 2.6);
+    if (this.lunge) { const l = this.lunge; l.t += dt * 3.2; const k = Math.sin(Math.min(1, l.t) * Math.PI); x += (l.x - x) * k; y += ((l.y || hy) - y) * k; z -= k * Math.min(12, Math.max(2, l.s - p.s)); if (l.t >= 1) this.lunge = null; }
+    this.place(this.mate, x, y, z, (run ? 1.02 * this.clear(x, y, z) : 0.8 + q * 0.2), this.pitch * 0.8 + bob * 0.4, this.yaw * 0.7 - (run ? 0 : 0.55), this.roll * 0.7 + (this.lunge ? this.lunge.t * TAU : 0), 1.15, 1.15, 1.15, 1);
+  }
+
   private camera(p: Pose, run: Run | null, hy: number, dt: number, aspect: number): void {
     this.paceNow = p.speed;
     const c = this.cam, tall = aspect < 0.8; this.punch = Math.max(0, this.punch - dt * 1.7); this.shake = Math.max(0, this.shake - dt * 2.4);
@@ -308,13 +359,13 @@ export class View {
       const a = 2.62 + Math.sin(this.time * 0.17) * 0.42, d = tall ? 6.1 : 5.2; this.side = 1;
       c.fov = tall ? 50 : 42; c.aspect = aspect; c.position.set(p.x + Math.sin(a) * d, Math.max(1.25, 1.5 + p.y * 0.35), -p.s + Math.cos(a) * d); c.lookAt(p.x, 0.35 + p.y * 0.55 + (tall ? 0.15 : 0), -p.s); c.updateProjectionMatrix(); this.camY = 2.2; return;
     }
-    const want = hy > -1.5 ? 2.25 + Math.max(0, hy) * 0.66 : hy + 1.35;
-    this.camY = ease(this.camY, want, hy > -1.5 && this.camY > 0 ? 5.5 : 8.5, dt); this.camX = ease(this.camX, p.x * 0.84, 7, dt);
+    const want = hy > -1.5 ? 2.25 + Math.max(0, hy) * 0.66 : hy * 0.8 + 1.05, lift = run.body.ride > 0 ? 1.5 : 0;
+    this.camY = ease(this.camY, want + lift, hy > -1.5 && this.camY > 0 ? 5.5 : 8.5, dt); this.camX = ease(this.camX, p.x * 0.77, 11, dt);
     const side = this.camY > (this.side > 0 ? -0.1 : 0.1) ? 1 : -1; if (side !== this.side) { this.side = side; this.wet = side > 0 ? 1 : 0.42; }
     let y = this.camY; const surf = waveHeight(this.camX, c.position.z, this.time); if (side > 0) y = Math.max(y, surf + 0.75); else y = Math.min(y, surf - 0.65);
-    this.dist = ease(this.dist, (tall ? 7.7 : 6.9) + run.body.boost * 0.10 + (run.rush > 0 ? 0.9 : 0) + Math.min(1.1, run.pod * 0.1) - (p.air ? -0.5 : 0), 4, dt); this.lookY = ease(this.lookY, hy * 0.80 + (hy < -1.5 ? 0.1 : 0.55), 8, dt);
+    this.dist = ease(this.dist, (tall ? 7.7 : 6.9) + run.body.boost * 0.10 + (run.rush > 0 ? 0.9 : 0) + Math.min(1.1, run.pod * 0.1) - (p.air ? -0.5 : 0), 4, dt); this.lookY = ease(this.lookY, hy * 0.80 - lift * 0.55 + (hy < -1.5 ? 0.1 : 0.55), 8, dt);
     const k = this.calm ? 0 : this.shake * this.shake * 0.35, n = (q: number): number => Math.sin(this.time * 47 + q) * Math.sin(this.time * 31 + q * 2) * k;
-    c.position.set(this.camX + n(0), y + n(3), -p.s + this.dist); c.up.set(this.calm ? 0 : -p.vx * 0.006, 1, 0).normalize(); c.lookAt(this.camX * 0.5 + p.x * 0.5, this.lookY + (y - hy) * 0.12, -p.s - 9);
+    c.position.set(this.camX + n(0), y + n(3), -p.s + this.dist); c.up.set(this.calm ? 0 : -p.vx * 0.006, 1, 0).normalize(); c.lookAt(this.camX * 0.75 + p.x * 0.25, this.lookY + (y - hy) * 0.12, -p.s - 9);
     c.aspect = aspect; c.fov = (tall ? 69 : 54) + (this.calm ? 0 : this.punch * 7 + this.pipe.fx.boost * 11); c.updateProjectionMatrix();
   }
 }

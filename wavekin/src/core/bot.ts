@@ -1,5 +1,5 @@
 import { GATE_X, HAZARDS, itemY } from './course';
-import { LANE, RADIUS, stepBody } from './physics';
+import { DEEP, LANE, RADIUS, stepBody, UP } from './physics';
 import type { Run } from './run';
 
 /** How a bot plays. `delay` is reaction time, `slip` the chance per decision of doing something careless. */
@@ -22,6 +22,11 @@ export class Bot {
     const gate = r.gate;
     if (gate && gate.s - r.body.s < 60) this.pick ??= Math.floor(this.rnd() * 3); else this.pick = null;
     if (r.body.air && r.body.vy < 4 && this.rnd() < this.skill.flair) r.trick(this.rnd() < 0.35 ? 'up' : this.rnd() < 0.5 ? 'left' : 'right');
+    if (r.bag.length && this.rnd() < 0.008) r.tap();
+    if (r.body.ride > 0) { // on a manta: follow the pearls
+      const p = r.course.items.find((i) => !i.done && (i.kind === 'pearl' || i.kind === 'ring') && i.y > 0.5 && i.s > r.body.s + 5);
+      if (p) { r.targetX = p.x; r.reach(-5 + ((p.y - 1.7) / 5.7) * 5.9); } this.queue.length = 0; return;
+    }
     if (r.time >= this.nextThink) {
       this.nextThink = r.time + 0.1;
       const p = this.rnd() < this.skill.slip ? { wait: this.rnd() * 0.5, dive: this.rnd(), x: (this.rnd() * 2 - 1) * LANE } : this.think();
@@ -47,7 +52,7 @@ export class Bot {
         const got = new Set<number>();
         while (t < this.skill.look) {
           from = b.s;
-          stepBody(b, t >= wait && t < wait + dive, x, dt, r.rush > 0);
+          stepBody(b, t >= wait && t < wait + dive ? DEEP : UP, x, dt, r.rush > 0);
           t += dt;
           for (const i of near) {
             if (i.s > b.s + 3) break;
@@ -56,7 +61,7 @@ export class Bot {
             if (HAZARDS.has(i.kind)) {
               const g = Math.hypot(i.kind === 'bar' ? Math.max(0, dx - i.half) : dx, i.kind === 'pillar' ? 0 : dy, i.s - b.s) - i.r - RADIUS;
               if (g < 0.35) { got.add(i.id); if (r.rush <= 0) v -= 60 * (1.4 - t / this.skill.look); }
-            } else if (Math.hypot(dx, dy) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += (i.kind === 'pearl' ? 1 : i.kind === 'gate' ? 0 : i.kind === 'star' ? 12 : 6) * this.skill.greed; }
+            } else if (Math.hypot(dx, dy) < i.r && Math.abs(i.s - b.s) < 1.5) { got.add(i.id); v += (i.kind === 'pearl' ? 1 : i.kind === 'gate' ? 0 : i.kind === 'star' || i.kind === 'chest' ? 12 : i.kind === 'manta' ? 14 : i.kind === 'barrel' ? 4 : 6) * this.skill.greed; }
           }
         }
         if (v > top) { top = v; best = { wait, dive, x }; }

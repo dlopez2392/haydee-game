@@ -1,14 +1,23 @@
+import { LEVEL_COST, MATES, MAX_LEVEL, NO_PERKS, PATH, UPGRADES, type Mate, type Perks, type Step, type Upgrade } from './core/meta';
 import type { Stats } from './core/run';
+import { SKINS } from './render/kin';
 
-export interface Settings { sound: boolean; music: boolean; haptics: boolean; calm: boolean; quality: 'auto' | 'low' | 'medium' | 'high' | 'ultra' }
-export interface Save { v: 1; best: number; pearls: number; runs: number; skins: string[]; skin: string; goals: { id: string; tier: number; got: number }[]; done: number; daily: { day: string; best: number }; seen: string[]; settings: Settings }
+export interface Settings { sound: boolean; music: boolean; haptics: boolean; calm: boolean; touch: 'calm' | 'normal' | 'quick'; quality: 'auto' | 'low' | 'medium' | 'high' | 'ultra' }
+export interface Save { v: 1; best: number; pearls: number; runs: number; skins: string[]; skin: string; goals: { id: string; tier: number; got: number }[]; done: number; daily: { day: string; best: number }; seen: string[]; settings: Settings;
+  /** Every pearl ever collected, spent or not, and how many Pearl Path rewards have been claimed. */
+  earned: number; path: number;
+  up: Partial<Record<Upgrade, number>>; mates: Mate[]; mate: Mate | null;
+  /** Unlocked by the path: a tool at the start, pockets, the furthest world to start in, and the one chosen. */
+  bag: boolean; slots: number; worlds: number; start: number }
 
 const KEY = 'wavekin.save';
-const fresh = (): Save => ({ v: 1, best: 0, pearls: 0, runs: 0, skins: ['coral'], skin: 'coral', goals: [], done: 0, daily: { day: '', best: 0 }, seen: [], settings: { sound: true, music: true, haptics: true, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, quality: 'auto' } });
+const fresh = (): Save => ({ v: 1, best: 0, pearls: 0, runs: 0, skins: ['coral'], skin: 'coral', goals: [], done: 0, daily: { day: '', best: 0 }, seen: [], earned: -1, path: 0, up: {}, mates: [], mate: null, bag: false, slots: 1, worlds: 0, start: 0, settings: { sound: true, music: true, haptics: true, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, touch: 'normal', quality: 'auto' } });
 
 export function load(): Save {
   const f = fresh();
   try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw) as Partial<Save>; Object.assign(f, s, { settings: { ...f.settings, ...s.settings } }); } } catch { /* storage may be blocked; play on without it */ }
+  // saves from before the path existed: count what was banked and what was spent on kin
+  if (f.earned < 0) f.earned = f.pearls + f.skins.reduce((n, id) => n + Math.max(0, SKINS.find((k) => k.id === id)?.cost ?? 0), 0);
   ensureGoals(f);
   return f;
 }
@@ -20,11 +29,14 @@ export interface RunEnd { score: number; metres: number; biome: number }
 export const GOALS: Goal[] = [
   { id: 'pearls', text: (n) => `Collect ${n} pearls`, tiers: [80, 300, 800, 2000, 5000], total: true, of: (s) => s.pearls },
   { id: 'pod', text: (n) => `Lead a pod of ${n}`, tiers: [3, 5, 7, 9, 12], total: false, of: (s) => s.maxPod },
+  { id: 'barrels', text: (n) => `Burst ${n} barrels`, tiers: [5, 25, 80, 200, 500], total: true, of: (s) => s.barrels },
   { id: 'rings', text: (n) => `Fly through ${n} rings`, tiers: [5, 20, 50, 120, 300], total: true, of: (s) => s.rings },
   { id: 'perfect', text: (n) => `Land ${n} perfect dives`, tiers: [2, 10, 30, 80, 200], total: true, of: (s) => s.perfect },
   { id: 'metres', text: (n) => `Swim ${n} m in one run`, tiers: [700, 1300, 2000, 3200, 5000], total: false, of: (_, e) => e.metres },
+  { id: 'chests', text: (n) => (n === 1 ? 'Open a treasure chest' : `Open ${n} treasure chests`), tiers: [1, 6, 20, 60, 150], total: true, of: (s) => s.chests },
   { id: 'near', text: (n) => `Get ${n} close calls`, tiers: [5, 20, 60, 150, 400], total: true, of: (s) => s.near },
   { id: 'rush', text: (n) => `Trigger ${n} Tide Rushes`, tiers: [1, 5, 15, 40, 100], total: true, of: (s) => s.rushes },
+  { id: 'rides', text: (n) => (n === 1 ? 'Ride a manta' : `Ride ${n} mantas`), tiers: [1, 5, 20, 50, 120], total: true, of: (s) => s.rides },
   { id: 'streak', text: (n) => `Chain ${n} perfect dives in a row`, tiers: [2, 3, 5, 7, 10], total: false, of: (s) => s.bestStreak },
   { id: 'rescue', text: (n) => `Rescue ${n} babies`, tiers: [5, 20, 60, 150, 400], total: true, of: (s) => s.rescued },
   { id: 'tricks', text: (n) => `Do ${n} tricks in the air`, tiers: [5, 40, 120, 300, 800], total: true, of: (s) => s.tricks },
@@ -47,10 +59,39 @@ export const goalView = (g: { id: string; tier: number; got: number }): { text: 
 /** Banks a run. Returns the goals it finished. */
 export function settle(s: Save, st: Stats, e: RunEnd): { text: string; pay: number }[] {
   const out: { text: string; pay: number }[] = [];
-  for (const g of s.goals) { const d = goal(g.id), v = d.of(st, e); g.got = d.total ? g.got + v : Math.max(g.got, v); const w = goalView(g); if (w.got >= w.need) { out.push({ text: w.text, pay: w.pay }); s.pearls += w.pay; } }
+  for (const g of s.goals) { const d = goal(g.id), v = d.of(st, e); g.got = d.total ? g.got + v : Math.max(g.got, v); const w = goalView(g); if (w.got >= w.need) { out.push({ text: w.text, pay: w.pay }); bank(s, w.pay); } }
   s.goals = s.goals.filter((g) => goalView(g).got < goalView(g).need); s.done += out.length; ensureGoals(s);
   return out;
 }
+// ---- pearls and what they buy
+export function bank(s: Save, n: number): void { s.pearls += n; s.earned += n; }
+export const levelOf = (s: Save, u: Upgrade): number => s.up[u] ?? 0;
+export const nextCost = (s: Save, u: Upgrade): number | null => LEVEL_COST[levelOf(s, u)] ?? null;
+export function buyLevel(s: Save, u: Upgrade): boolean { const c = nextCost(s, u); if (c === null || s.pearls < c) return false; s.pearls -= c; s.up[u] = levelOf(s, u) + 1; return true; }
+export function pickMate(s: Save, m: Mate): boolean {
+  if (s.mate === m) { s.mate = null; return true; }
+  if (!s.mates.includes(m)) { const c = MATES.find((x) => x.id === m)!.cost; if (!c || s.pearls < c) return false; s.pearls -= c; s.mates.push(m); }
+  s.mate = m; return true;
+}
+/** Is there anything new worth opening the shops for? */
+export const canUpgrade = (s: Save): boolean => UPGRADES.some((u) => { const c = nextCost(s, u.id); return c !== null && c <= s.pearls; });
+export const canBefriend = (s: Save): boolean => MATES.some((m) => m.cost > 0 && m.cost <= s.pearls && !s.mates.includes(m.id));
+export const nextStep = (s: Save): Step | null => PATH[s.path] ?? null;
+export const canClaim = (s: Save): boolean => { const n = nextStep(s); return !!n && s.earned >= n.at; };
+/** Hands over the next reward on the path, if it has been reached. */
+export function claim(s: Save): Step | null {
+  if (!canClaim(s)) return null; const p = PATH[s.path++]!, g = p.give;
+  if ('pearls' in g) s.pearls += g.pearls;
+  else if ('mate' in g) { if (!s.mates.includes(g.mate)) s.mates.push(g.mate); s.mate ??= g.mate; }
+  else if ('skin' in g) { if (!s.skins.includes(g.skin)) s.skins.push(g.skin); s.skin = g.skin; }
+  else if ('level' in g) { if (levelOf(s, g.level) < MAX_LEVEL) s.up[g.level] = levelOf(s, g.level) + 1; else s.pearls += 1000; }
+  else if ('start' in g) s.worlds = Math.max(s.worlds, g.start);
+  else if ('bag' in g) s.bag = true;
+  else s.slots = 2;
+  return p;
+}
+/** The daily tide is a fair race: everyone swims it without extras. */
+export const perksOf = (s: Save, fair = false): Perks => (fair ? NO_PERKS : { levels: s.up, mate: s.mate, bag: s.bag, slots: s.slots });
 /** Every five goals you begin with one more baby, up to four. */
 export const startPod = (s: Save): number => Math.min(4, 1 + Math.floor(s.done / 5));
 export const today = (): string => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };

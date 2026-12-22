@@ -72,6 +72,16 @@ export class Sound {
   boon(): void { const { T, ch } = this.chord(), t = this.now(); [...ch, ch[0]! + 24].forEach((n, i) => { this.tone(midi(T.root + 12 + n), t + i * 0.07, 1.4, 0.13, 'triangle', this.sfx, { wet: 0.9 }); this.tone(midi(T.root + 24 + n), t + i * 0.07, 0.8, 0.05, 'sine', this.sfx, { wet: 0.9 }); }); this.hiss(t, 1, 0.14, 500, 9000); }
   shield(): void { const t = this.now(); this.tone(900, t, 0.5, 0.2, 'sine', this.sfx, { to: 340, wet: 0.7 }); this.hiss(t, 0.3, 0.3, 4000, 900); }
   star(n: number): void { const { T } = this.chord(), t = this.now(), b = T.root + 12 + T.scale[Math.min(4, n - 1)]!; [0, 7, 12, 19].forEach((k, i) => this.tone(midi(b + k), t + i * 0.05, 0.9, 0.13, 'triangle', this.sfx, { wet: 0.8 })); }
+  gift(): void { const { T, ch } = this.chord(), t = this.now(); [0, 2, 1, 3].forEach((k, i) => this.tone(midi(T.root + 24 + ch[k]!), t + i * 0.055, 0.35, 0.13, 'triangle', this.sfx, { wet: 0.6 })); this.hiss(t, 0.12, 0.12, 1200, 5000, 2); }
+  use(tool: 'dash' | 'magnet' | 'storm' | 'bubble'): void {
+    const t = this.now();
+    if (tool === 'dash') { this.hiss(t, 1.1, 0.5, 300, 6000, 0.7); this.tone(90, t, 0.8, 0.4, 'sawtooth', this.sfx, { to: 420, lp: 1400 }); }
+    else if (tool === 'magnet') for (let i = 0; i < 6; i++) this.tone(300 + i * 90, t + i * 0.06, 0.3, 0.12, 'square', this.sfx, { lp: 1800, wet: 0.5, to: 500 + i * 120 });
+    else if (tool === 'storm') { this.hiss(t, 0.1, 0.6, 7000, 3000, 0.5); this.hiss(t + 0.06, 1.8, 0.6, 900, 70, 0.6); this.tone(70, t + 0.05, 1.2, 0.5, 'sine', this.sfx, { to: 34 }); this.ring(); }
+    else { this.tone(240, t, 0.5, 0.25, 'sine', this.sfx, { to: 760, wet: 0.8 }); this.tone(480, t + 0.08, 0.4, 0.12, 'sine', this.sfx, { to: 1200, wet: 0.8 }); }
+  }
+  barrel(): void { const t = this.now(); this.hiss(t, 0.16, 0.45, 1500, 500, 0.8); this.tone(190, t, 0.13, 0.4, 'triangle', this.sfx, { to: 90 }); for (let i = 0; i < 4; i++) this.tone(1400 + i * 260, t + 0.05 + i * 0.045, 0.12, 0.07, 'sine', this.sfx, { wet: 0.4 }); }
+  chest(): void { this.boon(); const t = this.now(); this.tone(130, t, 0.3, 0.35, 'triangle', this.sfx, { to: 70 }); for (let i = 0; i < 12; i++) this.tone(1500 + Math.random() * 1800, t + 0.1 + i * 0.05, 0.14, 0.055, 'sine', this.sfx, { wet: 0.5 }); }
   roar(): void { const t = this.now(); for (const [f, d] of [[58, 0], [87, 9], [116, -11]] as const) this.tone(f, t, 2.2, 0.26, 'sawtooth', this.sfx, { to: f * 1.45, a: 0.35, det: d, lp: 520, wet: 0.9 }); this.hiss(t, 1.8, 0.22, 200, 900, 0.7, this.sfx, 'bandpass', 0.4); this.tone(420, t + 0.3, 1.6, 0.09, 'sine', this.sfx, { to: 760, a: 0.3, wet: 1 }); }
   near(): void { this.hiss(this.now(), 0.22, 0.22, 900, 5200, 1.4); }
   smash(): void { const t = this.now(); this.hiss(t, 0.35, 0.4, 2600, 300); this.tone(130, t, 0.22, 0.4, 'sine', this.sfx, { to: 45 }); this.ring(); }

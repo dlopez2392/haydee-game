@@ -2,6 +2,7 @@
 
     blender -b -P blender/kit.py            # build and pack
     blender -b -P blender/kit.py -- sheet   # also render contact sheets to blender/renders/
+    blender -b -P blender/kit.py -- pictures   # build the models that only the menus show
 
 The pack is quantised (16-bit positions, 8-bit normals and colours) and base64-wrapped so it can be
 served by any static host.
@@ -19,11 +20,18 @@ KIT = {}
 ONLY = set(filter(None, os.environ.get("ONLY", "").split(",")))  # rebuild a few models and merge them into the pack
 
 
+# what each model is made of, where its parts do not say
+MADE = dict(staghorn="coral", fan="coral", tubes="coral", brain="coral", table="coral", anemone="skin", kelp="fin", grass="fin", starfish="coral", boulder="stone", stack="stone", stack2="stone", arch="stone",
+            island="stone", spire="stone", column="stone", fallen="stone", gate="stone", crystal="ice", cspire="ice", berg="ice", bigberg="ice", slab="ice", plate="ice", log="plank", urchin="shell", ring="metal",
+            star="metal", lily="fin", fish="scales", whale="skin", serpent="scales", barrel="wood", chest="plank", lid="plank", manta="skin", raylet="skin", turtle="skin", puffer="skin", seahorse="skin", octo="skin", drake="scales")
+
+
 def asset(name, crease=180, ao=True, ground=None, rays=48, reach=None):
     def deco(fn):
         if ONLY and name not in ONLY:
             return fn
         g = fn()
+        g.m = np.where(g.m < 0, SURFACES[MADE.get(name, 'none')], g.m); g.w = np.where(g.w < 0, wear(g), g.w)
         a = bake_ao(g, rays=rays, ground=ground, reach=reach) if ao else np.ones(len(g.v))
         KIT[name] = split_normals(g, a, crease)
         print(f"{name:12s} {len(KIT[name][6]):6d} tris  {len(KIT[name][0]):6d} verts")
@@ -115,7 +123,7 @@ def kin(rings, segs, chub=1.0, finres=(12, 6), eye=1.0):
     return join(*parts)
 
 
-asset("kin", rays=40, reach=.7)(lambda: kin(52, 36, 1.0, (16, 8)))
+asset("kin", rays=40, reach=.7)(lambda: kin(52, 36, 1.0, (16, 8), 1.24))
 asset("kinlet", rays=24, reach=.7)(lambda: kin(20, 16, 1.16, (6, 4), 1.35))
 
 
@@ -705,6 +713,11 @@ def _():  # a pane of sea ice, etched with a frost star
     return join(*parts)
 
 
+# ------------------------------------------------------------------ things to use, ride and befriend
+from things import *  # the detailed models live in their own file
+THINGS(asset)
+
+
 # ------------------------------------------------------------------ pack
 def pack():
     blob, meta = bytearray(), {}
@@ -723,14 +736,14 @@ def pack():
         while len(blob) % 4:
             blob.append(0)
         o = len(blob); blob.extend(a.tobytes()); return o
-    for name, (v, n, c, ao, s, g, t) in KIT.items():
+    for name, (v, n, c, ao, s, g, t, m, w) in KIT.items():
         lo, hi = v.min(0), v.max(0); ext = np.maximum((hi - lo).max(), 1e-6)
         assert len(v) < 65536, name
         q = np.round((v - lo) / ext * 65535).astype("<u2"); q = np.concatenate([q, np.zeros((len(q), 1), "<u2")], 1)
         nn = np.concatenate([np.round(n * 127).astype("i1"), np.zeros((len(n), 1), "i1")], 1)
-        srgb = np.clip(c, 0, 1) if name in ("kin", "kinlet") else np.clip(c, 0, 1) ** (1 / 2.2)
+        srgb = np.clip(c, 0, 1) if name in ("kin", "kinlet") else np.where((m == SURFACES["eye"])[:, None], np.clip(c, 0, 1), np.clip(c, 0, 1) ** (1 / 2.2))
         col = np.round(np.concatenate([srgb, np.clip(ao, 0, 1)[:, None]], 1) * 255).astype("u1")
-        ex = np.round(np.clip(np.stack([s, g, s * 0, s * 0], 1), 0, 1) * 255).astype("u1")
+        ex = np.round(np.clip(np.stack([s, g, m / 255, w], 1), 0, 1) * 255).astype("u1")
         meta[name] = dict(n=len(v), i=len(t) * 3, lo=[round(float(k), 5) for k in lo], ext=round(float(ext), 5),
                           hi=[round(float(k), 4) for k in hi], pos=put(q), nor=put(nn), col=put(col), ext2=put(ex), idx=put(t.astype("<u2")))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
@@ -738,6 +751,8 @@ def pack():
     print(f"packed {len(KIT)} meshes, {len(blob) / 1024:.0f} kB raw, {sum(len(k[6]) for k in KIT.values())} tris")
 
 
+if "pictures" in sys.argv:  # models that only the menus show: node tools/studio.cjs photographs them
+    KIT.clear(); ONLY.clear(); OUT = os.path.join(HERE, "renders", "pictures.json"); PICTURES(asset)
 pack()
 if "sheet" in sys.argv:
     from sheet import render

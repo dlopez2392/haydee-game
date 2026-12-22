@@ -27,7 +27,7 @@ float waveH(vec2 p,float t){ float h=0.;${WAVES.map(([x, z, k, a, w]) => `h+=${f
 vec2 waveG(vec2 p,float t){ vec2 g=vec2(0.);${WAVES.map(([x, z, k, a, w]) => `g+=vec2(${f(x)},${f(z)})*${f(a * k)}*cos(dot(vec2(${f(x)},${f(z)}),p)*${f(k)}+t*${f(w)});`).join('')} return g; }`;
 
 export const COMMON = /* glsl */ `
-precision highp float; precision highp int; precision highp sampler2DShadow;
+precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2DShadow;
 #define PI 3.14159265
 uniform float uTime; uniform vec3 uCam; uniform vec3 uSun; uniform vec3 uSunCol;
 uniform sampler2D uSkyA; uniform sampler2D uSkyB; uniform float uSkyMix; uniform float uDisc;
@@ -59,17 +59,36 @@ float shadow(vec3 P){ if(uShadowK<.01) return 1.; vec4 q=uShadowM*vec4(P,1.); ve
   u.z-=.0022; vec2 o=vec2(.6,.6)/1024.; float s=texture(uShadow,u+vec3(o,0.))+texture(uShadow,u+vec3(-o.x,o.y,0.))+texture(uShadow,u+vec3(o.x,-o.y,0.))+texture(uShadow,u-vec3(o,0.));
   return mix(1.,s*.25,uShadowK*smoothstep(.98,.80,max(e.x,e.y))); }
 vec3 sunAt(vec3 P){ return uSunCol*exp(-uAbsorb*max(-P.y,0.)*.30); }
-struct Surf{ vec3 alb; vec3 N; float ao; float gloss; float spec; float thin; vec3 glow; };
+struct Surf{ vec3 alb; vec3 N; float ao; float gloss; float spec; float thin; vec3 glow; float metal; };
+// ---- the surface library (tools/materials.py): repeats per metre, slope, roughness, metal
+uniform sampler2DArray uSurface; uniform float uDetail;
+const vec4 MAT[12]=vec4[12](vec4(0.,0.,.4,0.),vec4(.62,.80,.62,0.),vec4(.55,.13,.20,1.),vec4(1.25,.85,.30,0.),vec4(.95,.30,.38,0.),vec4(.19,1.,.85,0.),vec4(.75,.95,.60,0.),vec4(.95,.75,.30,0.),vec4(.80,.75,.40,0.),vec4(.24,.65,.10,0.),vec4(1.9,1.,.80,0.),vec4(.62,.80,.62,0.));
+const float PIT[12]=float[12](1.,.40,.97,.45,.74,.40,.50,.50,.50,.60,.45,.40); // how dark the hollows are
+// Projects a material on from three sides, in the model's own space. Returns the bent normal; h is the height, 0 in cracks.
+vec3 surface(int id,vec3 q,vec3 n,float k,out float h){ h=.5; if(id<1||id>11) return n;
+  bool turn=id==11; if(turn){ q=q.yxz; n=n.yxz; } float l=float(turn?0:id-1); vec4 m=MAT[id]; q*=m.x*k; vec3 w=pow(abs(n),vec3(5.)); w/=w.x+w.y+w.z;
+  vec3 a=texture(uSurface,vec3(q.zy,l)).rgb,b=texture(uSurface,vec3(q.xz,l)).rgb,c=texture(uSurface,vec3(q.xy,l)).rgb; h=a.b*w.x+b.b*w.y+c.b*w.z;
+  vec2 u=a.xy*2.-1.,v=b.xy*2.-1.,t=c.xy*2.-1.; vec3 r=normalize(n+(vec3(0.,u.y,u.x)*w.x+vec3(v.x,0.,v.y)*w.y+vec3(t,0.)*w.z)*m.y*uDetail*1.5); return turn?r.yxz:r; }
+// What a mirror would see: sky above, sunlit water below, blue all round under the surface.
+vec3 mirror(vec3 P,vec3 R,float rough,float under){ vec3 up=skyTex(normalize(vec3(R.x,abs(R.y)+.02,R.z)),1.+rough*6.); vec3 sea=uShallow*uSunCol*.34+up*.18; vec3 air=mix(sea,up,smoothstep(-.18,.12,R.y));
+  if(under<=0.) return air; vec3 wet=inscatter(R,max(-P.y,0.))*(1.+1.6*sat(R.y))+sunAt(P)*pow(sat(R.y),6.)*.5; return mix(air,wet,under); }
+// A pair of living eyes: l is the direction from the middle of the ball, looking along -Z.
+void eye(vec3 l,vec3 iris,inout Surf s){ float d=-l.z; vec2 e=l.xy; float r=length(e),a=atan(e.y,e.x); float fib=.72+.28*sin(a*34.+sin(a*9.)*2.)*smoothstep(.30,.6,r);
+  vec3 c=mix(vec3(.78,.86,.95),vec3(1.),smoothstep(-.2,.6,d+e.y*.4)); vec3 ic=iris*(.30+1.25*smoothstep(.62,.30,r)*sat(.75-e.y*1.1))*fib; ic*=1.-.75*smoothstep(.56,.66,r); float in_=step(0.,d);
+  c=mix(c,ic,smoothstep(.70,.665,r)*in_); c=mix(c,vec3(.010,.008,.03),smoothstep(.43,.395,r)*in_); c*=mix(1.,.45,smoothstep(.45,.95,e.y)); // the lid's shadow
+  float hi=smoothstep(.20,.15,length(e-vec2(-.26,.32)))+.75*smoothstep(.10,.06,length(e-vec2(.24,-.22)))+.25*smoothstep(.40,.60,r)*smoothstep(.66,.5,r)*sat(-e.y*2.); s.alb=c; s.glow=(vec3(hi)*1.5+c*.10)*in_; s.gloss=600.; s.spec=1.; s.metal=0.; s.thin=0.; }
 vec3 shade(Surf s,vec3 P){ vec3 V=normalize(uCam-P); float nl=dot(s.N,uSun),nv=sat(dot(s.N,V)); float sh=shadow(P+s.N*.22); vec3 sun=sunAt(P);
   float dif=sat(nl*.72+.28)*sat(nl*.72+.28)*1.25; float under=smoothstep(.35,-.5,P.y);
   float ca=(P.y<7.)?caustic(P):0.; vec3 L=sun*dif*mix(sh,1.,.12);
   L*=mix(1.,.42+uCausK*ca,under*sat(s.N.y*.7+.55));
   vec3 amb=mix(uAmbB,uAmbT,s.N.y*.5+.5); amb=mix(amb,amb*.35+inscatter(s.N,max(-P.y,0.))*1.25,under)*s.ao;
   amb+=(1.-under)*exp(-max(P.y,0.)*.35)*sat(.55-s.N.y)*uSunCol*uShallow*ca*.55*s.ao; // light thrown up off the water
-  vec3 c=s.alb*(L*mix(1.,s.ao,.6)+amb);
+  vec3 c=s.alb*mix(vec3(1.),vec3(.40,.31,.28),s.metal)*(L*mix(1.,s.ao,.6)+amb);
   c+=s.alb*sun*s.thin*pow(sat(dot(-V,uSun)*.5+.5),4.)*mix(.35,1.,sh)*.9;                    // light through thin things
-  vec3 H=normalize(V+uSun); c+=sun*s.spec*pow(sat(dot(s.N,H)),s.gloss)*(s.gloss*.045+.15)*sh*sat(nl*4.+.4);
-  float fr=pow(1.-nv,4.); c+=mix(uAmbT,sun*.55,sat(dot(-V,uSun)*.6+.4))*fr*(.30+s.spec)*s.ao;
+  float rough=sqrt(2./(s.gloss+2.)); vec3 F0=mix(vec3(.05),s.alb*1.15+.04,s.metal); float fr=pow(1.-nv,5.);
+  vec3 H=normalize(V+uSun); c+=sun*mix(vec3(s.spec),F0*1.6,s.metal)*min(pow(sat(dot(s.N,H)),s.gloss)*(s.gloss*.045+.15),9.)*sh*sat(nl*4.+.4);
+  if(s.spec>.12||s.metal>0.){ vec3 R=reflect(-V,s.N); float rim=sat(s.spec*1.1)*(1.-rough*.75); vec3 env=mirror(P,R,rough,under); float e=dot(env,vec3(.3,.5,.2)); e=mix(e,smoothstep(.12,.85,e)*1.15,.65); env=mix(env,mix(vec3(.34,.13,.08),vec3(1.20,1.02,1.5),sat(e))*(.35+.95*e),.92*s.metal); c+=env*(F0*mix(sat(s.spec*1.5),1.,s.metal)+(1.-F0)*fr*rim)*mix(s.ao*s.ao,1.,.15); }
+  c+=mix(uAmbT,sun*.55,sat(dot(-V,uSun)*.6+.4))*pow(1.-nv,4.)*(.24+s.spec*.35)*s.ao;
   return c+s.glow; }
 out vec4 oCol;
 void put(vec3 c,vec3 P){ oCol=vec4(medium(c,P),distance(P,uCam)); }

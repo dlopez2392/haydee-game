@@ -46,17 +46,21 @@ export class Ocean {
           float ringFoam=0.;
           for(int i=0;i<8;i++){ float ag=uTime-uRing[i].z; if(ag<4.){ vec2 q=p-uRing[i].xy; float r=length(q)+.001; float w=(r-ag*7.5)*1.1; float e=uRing[i].w*exp(-w*w*.20)*exp(-ag*1.3); g+=q/r*sin(w*2.1)*e*.8;
             float disc=smoothstep(ag*3.4+1.1,ag*2.0,r)*exp(-ag*1.15); ringFoam+=uRing[i].w*(disc*.62+exp(-w*w*.5)*exp(-ag*2.)*.8); } }
-          vec2 G=g+fine*.62; vec3 N=normalize(vec3(-G.x,1.,-G.y)); float h=vP.y;
+          // the water parts for the swimmer: whatever the light does, you can always see yourself and your pod
+          vec2 sw=vec2(vP.x-uHero.x,max(abs(vP.z-uHero.z-6.)-7.,0.)*.8); float own=1.-smoothstep(1.7,4.6,length(sw)); ringFoam*=1.-.62*own; g*=1.-.35*own;
+          vec2 G=g+fine*mix(.62,.34,own); vec3 N=normalize(vec3(-G.x,1.,-G.y)); float h=vP.y;
           float sh=shadow(vP); vec3 col; float lace=mix(a.b,b.b,.45);
           if(uCam.y>h-.02&&gl_FrontFacing){
             vec4 s0=texture(uScene,uv); float thick=s0.a-d; vec2 off=N.xz*vec2(.55,-.55)*sat(thick*.22)/(1.+d*.035)*.22; vec4 s=texture(uScene,uv+off); if(s.a<d) s=s0; else thick=s.a-d;
-            float nv=sat(dot(N,V)); float F=.02+.98*pow(1.-nv,5.); F=mix(F,min(F,.62),smoothstep(30.,300.,d));
+            float nv=sat(dot(N,V)); float F=.02+.98*pow(1.-nv,5.); F=mix(F,min(F,.62),smoothstep(30.,300.,d)); F*=1.-.72*own;
             vec3 R=reflect(-V,N); R.y=abs(R.y)+.015; R=normalize(R); vec3 rf=skyTex(R,1.5+min(d*.012,2.5)); if(uSSR>.5&&d<150.) rf=ssr(vP,normalize(mix(R,reflect(-V,vec3(0.,1.,0.)),.45)),rf,d);
             col=mix(s.rgb,rf,F);
-            float up=sat((h+.45)*1.1); vec3 L=uSunCol; col+=uShallow*L*(.030+.20*up*up*pow(sat(dot(-V,uSun)*.55+.45),3.))*mix(.4,1.,sh)*(1.-F);
-            float tight=mix(520.,120.,sat(d/160.)); float sp=pow(sat(dot(R,uSun)),tight); col+=L*sp*(5.5*sh);
+            float up=sat((h+.45)*1.1); vec3 L=uSunCol; col+=uShallow*L*(.030+.20*up*up*pow(sat(dot(-V,uSun)*.55+.45),3.))*mix(.4,1.,sh)*(1.-F)*(1.-.6*own);
+            float tight=mix(520.,120.,sat(d/160.)); float sp=pow(sat(dot(R,uSun)),tight); col+=L*sp*(5.5*sh)*(1.-.7*own);
             float gl=pow(sat(dot(normalize(vec3(R.x*.85,R.y*.55,R.z)),normalize(vec3(uSun.x*.85,uSun.y*.55,uSun.z)))),46.); col+=L*gl*.30*sh*smoothstep(.42,.75,a.r*.5+b.g*.5+.12);
             float shore=smoothstep(1.5,.0,thick)*step(s0.a,900.); shore=max(shore,.55*smoothstep(3.2,.6,thick)*(.5+.5*sin(thick*4.-uTime*3.)));
+            // rocks get a foam line; swimmers just under the surface must stay in full colour (the hero, and the trail of pod behind)
+            shore*=mix(.05,1.,smoothstep(3.6,6.5,length(sw)));
             float crest=smoothstep(.27,.55,h+(c.b-.4)*.22)*.55; float fo=sat((shore*1.5+crest+ringFoam)*(.25+lace*1.15)-.10);
             col=mix(col,uFoam*(L*.42*mix(.45,1.,sh)+uAmbT*.75),fo*smoothstep(190.,40.,d));
             col=airFog(col,-V,d);
@@ -82,7 +86,7 @@ export class Ocean {
           float rip=sin(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4); float dst=distance(vP,uCam); float fr=exp(-dst*.035);
           vec3 N=normalize(vec3(-g.x-(b.r-.5)*.5,1.,-g.y-(b.g-.5)*.5-cos(p.y*2.6+a.r*9.+sin(p.x*.5)*1.2+p.x*.4)*.26*fr));
           float patchy=smoothstep(.50,.68,a.g*.6+b.r*.4); vec3 alb=mix(uSand,uSand2,patchy*.8); alb*=.84+.16*rip*fr+.20*(c.b-.3)*fr; alb=mix(alb,uSand2*.7,smoothstep(-11.5,-8.,h)*.6);
-          Surf s; s.alb=alb; s.N=N; s.ao=1.-.35*patchy; s.gloss=12.; s.spec=.04; s.thin=0.; s.glow=vec3(0.); put(shade(s,vP),vP); }`,
+          Surf s; s.alb=alb; s.N=N; s.ao=1.-.35*patchy; s.gloss=12.; s.spec=.04; s.thin=0.; s.metal=0.; s.glow=vec3(0.); put(shade(s,vP),vP); }`,
     }));
 
     const dome = new THREE.BufferGeometry();

@@ -1,10 +1,11 @@
 import { BOONS, type Boon } from './boons';
-import { cruise, FLOOR, LANE, newBody, stepBody, type Body } from './physics';
+import { cruise, FLOOR, LANE, newBody, RIDE, stepBody, type Body } from './physics';
 import { Rng } from './rng';
 
 export type Kind = 'pearl' | 'kin' | 'ring' | 'pillar' | 'mine' | 'jelly' | 'bar'
   | 'whirl' | 'geyser' | 'bell' | 'plate' // each world's own toy
-  | 'star' | 'gate';
+  | 'star' | 'gate'
+  | 'gift' | 'barrel' | 'chest' | 'manta'; // things to use, open and ride
 
 export interface Item {
   id: number; kind: Kind; s: number; x: number; y: number;
@@ -39,7 +40,7 @@ export function itemY(i: Item, t: number): number {
 }
 
 interface Sample { s: number; x: number; y: number }
-type Beat = 'leap' | 'slalom' | 'deep' | 'double' | 'gap' | 'mines' | 'feast' | 'whirl' | 'geyser' | 'bell' | 'plate' | 'coil';
+type Beat = 'leap' | 'slalom' | 'deep' | 'double' | 'gap' | 'mines' | 'feast' | 'whirl' | 'geyser' | 'bell' | 'plate' | 'coil' | 'manta';
 const TOY: Beat[] = ['whirl', 'geyser', 'bell', 'plate'];
 
 /**
@@ -60,9 +61,12 @@ export class Course {
   private nextCoil = BIOME_LENGTH * 2 - 235;
   private nextGate = BIOME_LENGTH / 2;
   private toyIn = -1;
+  /** Extras draw from their own dice so that adding to them never changes the course beneath. */
+  private dice: Rng;
+  private giftAt = 95; private chestAt = 210; private rideAt = 420;
 
   constructor(seed: number) {
-    this.rng = new Rng(seed);
+    this.rng = new Rng(seed); this.dice = new Rng(seed ^ 0x5bd1e995);
     // the opening teaches by layout: a trail at the surface, one dive, one leap through a ring
     this.swim(1.5, () => false);
     this.trail(0, 1, 2.6);
@@ -90,7 +94,7 @@ export class Course {
 
   // ---- ghost driving
   private mark = 0;
-  private swim(seconds: number, hold: (g: Body, t: number) => boolean, until?: (g: Body, t: number) => boolean): void {
+  private swim(seconds: number, hold: (g: Body, t: number) => boolean | number, until?: (g: Body, t: number) => boolean): void {
     const dt = 1 / 60;
     for (let t = 0; t < seconds; t += dt) {
       stepBody(this.ghost, hold(this.ghost, t), this.tx, dt);
@@ -188,9 +192,10 @@ export class Course {
     if (b === this.last) b = this.rng.pick(pool);
     if (world !== this.toyIn && s0 > world * BIOME_LENGTH + 50) { b = TOY[world % 4]!; this.toyIn = world; } // every world opens with its own toy
     if (s0 >= this.nextCoil) { b = 'coil'; this.nextCoil += BIOME_LENGTH * 2; }
+    if (b !== 'coil' && s0 > this.rideAt && this.nextGate - s0 > 210 && this.nextCoil - s0 > 210) { b = 'manta'; this.rideAt = s0 + 560; }
     this.last = b;
     // powers pile up as you go, so the sea keeps pushing back
-    const heat = Math.round(this.rng.range(0.5, 1.2) + d * 4 + (s0 > 260 ? 0.7 : 0) + Math.min(11, Math.max(0, s0 - 1100) / 420));
+    const heat = Math.round(this.rng.range(0.7, 1.4) + d * 5.5 + (s0 > 260 ? 0.7 : 0) + Math.min(11, Math.max(0, s0 - 1100) / 420));
     this.begin();
     switch (b) {
       case 'leap': {
@@ -326,6 +331,17 @@ export class Course {
         this.coils.push({ from, to: this.ghost.s + 14, stars: 5 });
         break;
       }
+      case 'manta': { // a ride: climb and swoop along a ribbon of pearls in the sky
+        this.steer(0.6); this.swim(0.8, () => false);
+        const g = this.ghost; this.add('manta', g.s, g.x, 0.5, 2.7); g.ride = RIDE; g.air = true; g.airTime = 0; g.peak = 0;
+        this.begin();
+        for (const y of [-1.2, 0.9, -3.4, 0.2]) { this.steer(0.7); this.swim(RIDE / 4, () => y, (q) => q.ride <= 0); }
+        this.swim(3, () => false, (q) => !q.air && q.ride <= 0);
+        this.trail(0.05, 0.97, 2.1);
+        for (const f of [0.32, 0.72]) { const a = this.at(f); this.add('ring', a.s, a.x, a.y, 2.3); }
+        this.pepper(0.1, 0.95, heat);
+        break;
+      }
       case 'feast': { // breather: a big arc thick with pearls
         this.leap(8, 0.8, true);
         const seg = this.seg(0.5, 0.96);
@@ -345,7 +361,32 @@ export class Course {
     this.sinceKin += this.ghost.s - s0;
     // rescues thin out the further you get, so every good run eventually has a last stand
     if (this.sinceKin > 105 + 150 * d + Math.min(420, Math.max(0, s0 - 1200) * 0.12)) this.rescue(this.at(this.rng.range(0.45, 0.8)), this.rng.range(-1.2, 1.2));
+    if (b !== 'coil') this.extras(s0);
     this.items.sort((a, c) => a.s - c.s);
+  }
+
+  /** Is there open water here, with nothing else demanding attention? */
+  private open(s: number, x: number, ds: number, dx: number): boolean {
+    if (s < 60 || Math.abs(s - gateNear(s)) < 16) return false;
+    for (const i of this.items) if (i.kind !== 'pearl' && Math.abs(i.s - s) < ds && Math.abs(i.x - x) < dx + (i.kind === 'bar' ? i.half : 0)) return false;
+    return true;
+  }
+  private extra(kind: Kind, s: number, x: number, y: number, r: number): void { this.items.push({ id: this.nextId++, kind, s, x, y, r, half: 0, amp: 0, phase: this.dice.next() * 6.28, look: this.dice.next(), done: false }); }
+  /** Things to use, burst and open, laid beside the line once the beat itself is down. */
+  private extras(s0: number): void {
+    const d = this.dice, s1 = this.ghost.s, near = (s: number): Sample => { for (let k = this.path.length - 1; k > 0; k--) if (this.path[k]!.s <= s) return this.path[k]!; return this.path[0]!; };
+    const side = (x: number, a: number, b: number): number => { const o = d.range(a, b), t = x + (d.chance(0.5) ? o : -o); return Math.abs(t) > LANE - 0.6 ? x - Math.sign(t - x) * o : t; };
+    if (s1 > this.giftAt) for (let n = 0; n < 8; n++) { const p = near(d.range(Math.max(s0, this.giftAt), s1)), x = side(p.x, 0, 1.5); if (!this.open(p.s, x, 5, 3)) continue; this.extra('gift', p.s, x, p.y, 2); this.giftAt = p.s + d.range(230, 340); break; }
+    if (s1 > this.chestAt) for (let n = 0; n < 8; n++) {
+      const p = near(d.range(Math.max(s0, this.chestAt), s1)), x = side(p.x, 0, 3); if (!this.open(p.s, x, 7, 3.4)) continue;
+      this.extra('chest', p.s, x, FLOOR + 1.1, 2.3); for (let k = 1; k < 6; k++) this.extra('pearl', p.s - k * 2.6, x, FLOOR + 1.2 + k * k * 0.24, 1.25); // a trail that says: down here
+      this.chestAt = p.s + d.range(260, 400); break;
+    }
+    if (d.chance(0.62)) for (let n = 0; n < 6; n++) {
+      const p = near(d.range(s0, s1)), x = side(p.x, 1.6, 4.4); let laid = 0;
+      for (let k = 0; k < 3; k++) if (this.open(p.s + k * 5.5, x, 4.5, 3)) { this.extra('barrel', p.s + k * 5.5, x, 0.35, 1.9); laid++; }
+      if (laid) break;
+    }
   }
 
   /** Expected seconds to cover a stretch at cruising speed; used by tools. */
