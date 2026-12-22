@@ -357,7 +357,8 @@ export class View {
     const c = this.cam, tall = aspect < 0.8; this.punch = Math.max(0, this.punch - dt * 1.7); this.shake = Math.max(0, this.shake - dt * 2.4);
     if (!run) { // menu: drift around the front of the kin
       const a = 2.62 + Math.sin(this.time * 0.17) * 0.42, d = tall ? 6.1 : 5.2; this.side = 1;
-      c.fov = tall ? 50 : 42; c.aspect = aspect; c.position.set(p.x + Math.sin(a) * d, Math.max(1.25, 1.5 + p.y * 0.35), -p.s + Math.cos(a) * d); c.lookAt(p.x, 0.35 + p.y * 0.55 + (tall ? 0.15 : 0), -p.s); c.updateProjectionMatrix(); this.camY = 2.2; return;
+      c.fov = tall ? 50 : 42; c.aspect = aspect; c.position.set(p.x + Math.sin(a) * d, Math.max(1.25, 1.5 + p.y * 0.35), -p.s + Math.cos(a) * d); const aside = aspect > 1.5 ? 1.5 : 0, lift = tall ? 0.15 - Math.min(0.75, Math.max(0, aspect - 0.47) * 6) : 0; // short screens: the kin sits higher, or beside the buttons
+      c.lookAt(p.x + Math.cos(a) * aside, 0.35 + p.y * 0.55 + lift, -p.s - Math.sin(a) * aside); c.updateProjectionMatrix(); this.camY = 2.2; return;
     }
     const want = hy > -1.5 ? 2.25 + Math.max(0, hy) * 0.66 : hy * 0.8 + 1.05, lift = run.body.ride > 0 ? 1.5 : 0;
     this.camY = ease(this.camY, want + lift, hy > -1.5 && this.camY > 0 ? 5.5 : 8.5, dt); this.camX = ease(this.camX, p.x * 0.77, 11, dt);

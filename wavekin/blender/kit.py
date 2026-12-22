@@ -714,6 +714,7 @@ def _():  # a pane of sea ice, etched with a frost star
 
 
 # ------------------------------------------------------------------ things to use, ride and befriend
+import squeeze
 from things import *  # the detailed models live in their own file
 THINGS(asset)
 
@@ -722,8 +723,8 @@ THINGS(asset)
 def pack():
     blob, meta = bytearray(), {}
     if ONLY:
-        old = json.load(open(OUT)); raw = base64.b64decode(old["data"])
-        for name, m in old["meshes"].items():
+        old, raw = squeeze.load(OUT)
+        for name, m in old.items():
             if name in KIT:
                 continue
             m = dict(m)
@@ -747,8 +748,8 @@ def pack():
         meta[name] = dict(n=len(v), i=len(t) * 3, lo=[round(float(k), 5) for k in lo], ext=round(float(ext), 5),
                           hi=[round(float(k), 4) for k in hi], pos=put(q), nor=put(nn), col=put(col), ext2=put(ex), idx=put(t.astype("<u2")))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    json.dump({"meshes": meta, "data": base64.b64encode(bytes(blob)).decode()}, open(OUT, "w"), separators=(",", ":"))
-    print(f"packed {len(KIT)} meshes, {len(blob) / 1024:.0f} kB raw, {sum(len(k[6]) for k in KIT.values())} tris")
+    size = squeeze.save(OUT, meta, bytes(blob))
+    print(f"packed {len(KIT)} meshes, {len(blob) / 1024:.0f} kB in {size / 1024:.0f}, {sum(len(k[6]) for k in KIT.values())} tris")
 
 
 if "pictures" in sys.argv:  # models that only the menus show: node tools/studio.cjs photographs them

@@ -94,7 +94,7 @@ export class Pipeline {
       new THREE.WebGLRenderTarget(Math.max(1, a | 0), Math.max(1, b | 0), { type, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: depth, generateMipmaps: false });
     this.rt = mk(W, H, THREE.HalfFloatType, true); this.copy = mk(W / 2, H / 2); this.shaft = mk(W / 4, H / 4); this.soft = mk(W / 4, H / 4); this.ldr = mk(W, H, THREE.UnsignedByteType);
     this.chain = Array.from({ length: this.quality.bloom }, (_, i) => mk(W / 2 ** (i + 1), H / 2 ** (i + 1)));
-    U.uScene.value = this.copy.texture; U.uRes.value.set(W, H); U.uSSR.value = this.quality.ssr ? 1 : 0; U.uShadowK.value = this.quality.shadows ? 1 : 0;
+    U.uScene.value = this.copy.texture; U.uRes.value.set(W, H); U.uSSR.value = this.quality.ssr ? 1 : 0; U.uDetail.value = this.quality.shadows ? 1 : 0.4; U.uShadowK.value = this.quality.shadows ? 1 : 0;
   }
 
   private blit(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null, from?: THREE.Texture): void {

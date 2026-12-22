@@ -84,7 +84,7 @@ def eyes(x, y, z, r, look=(.35, .1, -.9), hue=.33, lid="#7be08a", droop=.35, mat
     parts = []
     for s in (-1, 1):
         f = np.array([s * look[0], look[1], look[2]]); f /= np.linalg.norm(f); u = np.array([0, 1.0, 0]) - f * f[1]; u /= np.linalg.norm(u); w = np.cross(f, u); o = np.array([s * x, y, z])
-        e = ico(4, 1.0); l = np.stack([e.v @ w, e.v @ u, -(e.v @ f)], 1); e.c = l * .5 + .5; e.of("eye"); e.w[:] = hue; e.v = e.v * r + o; parts.append(e)
+        e = ico(3, 1.0); l = np.stack([e.v @ w, e.v @ u, -(e.v @ f)], 1); e.c = l * .5 + .5; e.of("eye"); e.w[:] = hue; e.v = e.v * r + o; parts.append(e)
         ax = u * (1 - droop * .5) - f * .55; ax /= np.linalg.norm(ax); rows = []
         for th, k in [(q, 1.10) for q in np.linspace(.12, 1.30, 9)] + [(1.38, 1.13), (1.45, 1.10), (1.44, 1.03), (1.36, 1.0)]:
             a1 = np.cross(ax, w); rows.append([o + r * k * (ax * math.cos(th) + math.sin(th) * (math.cos(p) * w + math.sin(p) * a1)) for p in np.linspace(0, TAU, 24, endpoint=False)])
@@ -129,7 +129,7 @@ def barrel():  # floats upright and bursts when you touch it, 1.9 m tall
     for y, tall in ((.66, .085), (-.66, .085), (.30, .060), (-.30, .060)):
         r = float(prof(np.array(y))) + .012; h = hoop(r, .055, tall, 40, y); a = np.arctan2(h.v[:, 2], h.v[:, 0]); o = np.hypot(h.v[:, 0], h.v[:, 2]) + prof(h.v[:, 1]) - prof(np.array(y)); h.v[:, 0], h.v[:, 2] = np.cos(a) * o, np.sin(a) * o; parts.append(dress(h, GOLD, "metal", .03))
         for k in range(14):
-            q = (k + .5) * TAU / 14; d = np.array([math.cos(q), 0, math.sin(q)]); parts.append(aim(dress(lathe([(.034, 0), (.030, .018), (.016, .030), (.001, .033)], 8), "#fff0b0", "metal", .04), d, d * (r + .040) + [0, y, 0]))
+            q = (k + .5) * TAU / 14; d = np.array([math.cos(q), 0, math.sin(q)]); parts.append(aim(dress(lathe([(.034, 0), (.030, .018), (.016, .030), (.001, .033)], 6), "#fff0b0", "metal", .04), d, d * (r + .040) + [0, y, 0]))
     for k in range(3): parts.append(dress(torus(.965, .040, 44, 8).move(0, -.07 + k * .07, 0), "#ffe7b8", "rope"))
     for k in range(4):  # a sea-star badge between two pearls on each side
         q = k * TAU / 4 + .3; d = np.array([math.cos(q), 0, math.sin(q)]); parts.append(aim(star5(.23, .075, "#ff4f6e", "coral", .15), d, d * .985))
@@ -145,7 +145,7 @@ def crate(x0, x1, y0, y1, z0, z1, c, glow=0.0, e=.05):
     return dress(solid(grid([[(p[0], y, p[1]) for p in r] for r, y in ((inn(e), y0), (q, y0 + e), (q, (y0 + y1) / 2), (q, y1 - e), (inn(e), y1))], cap0=True, cap1=True)), c, None, glow)
 
 
-def rivets(pts, d, r=.035): return [aim(dress(lathe([(r, 0), (r * .85, r * .55), (r * .45, r * .85), (.001, r * .92)], 8), "#fff0b0", "metal", .04), d, p) for p in pts]
+def rivets(pts, d, r=.035): return [aim(dress(lathe([(r, 0), (r * .85, r * .55), (r * .45, r * .85), (.001, r * .92)], 6), "#fff0b0", "metal", .04), d, p) for p in pts]
 
 
 def chest():  # base of the treasure chest, 2.4 m wide, heaped with gold
@@ -163,9 +163,9 @@ def chest():  # base of the treasure chest, 2.4 m wide, heaped with gold
         for z in (-1, 1): parts.append(ball(x * 1.08, -.03, z * .64, .13, .10, .13, AMBER, 2, .02, mat="metal"))
     for a in (((-1.23, 1.23), (-.81, -.70)), ((-1.23, 1.23), (.70, .81)), ((-1.23, -1.12), (-.78, .78)), ((1.12, 1.23), (-.78, .78))): parts.append(crate(*a[0], .87, 1.0, *a[1], GOLD, .04, .03).of("metal"))
     parts += [crate(-.24, .24, .42, .92, -.86, -.76, GOLD, .04, .05).of("metal"), dress(torus(.10, .028, 20, 8, "z").move(0, .70, -.87), "#fff0b0", "metal", .05), ball(0, .70, -.86, .06, .06, .02, "#1a0d18", 2), crate(-.025, .025, .52, .69, -.875, -.85, "#1a0d18", 0, .01)]; parts += rivets([(x, y, -.86) for x in (-.18, .18) for y in (.49, .86)], (0, 0, -1), .03)
-    mound = ico(4, 1.0); mound.v[:, 1] = np.maximum(mound.v[:, 1], -.1); mound.scale(1.08, .34, .63).move(0, .84, 0); mound.displace(lambda v: .05 * noise(v * 11)); parts.append(dress(mound, AMBER, "metal", .10))
+    mound = ico(3, 1.0); mound.v[:, 1] = np.maximum(mound.v[:, 1], -.1); mound.scale(1.08, .34, .63).move(0, .84, 0); mound.displace(lambda v: .05 * noise(v * 11)); parts.append(dress(mound, AMBER, "metal", .10))
     for i in range(46):
-        q, r = R() * TAU, R() ** .55 * .92; x, z = math.cos(q) * r * 1.02, math.sin(q) * r * .58; y = .86 + .33 * math.sqrt(max(0, 1 - r * r * .97)); parts.append(aim(coin(.13 + .035 * R(), .02, 12), (x * .8 + (R() - .5) * 1.3, 1, z * 1.1 + (R() - .5) * 1.3), (x, y, z)))
+        q, r = R() * TAU, R() ** .55 * .92; x, z = math.cos(q) * r * 1.02, math.sin(q) * r * .58; y = .86 + .33 * math.sqrt(max(0, 1 - r * r * .97)); parts.append(aim(coin(.13 + .035 * R(), .02, 10), (x * .8 + (R() - .5) * 1.3, 1, z * 1.1 + (R() - .5) * 1.3), (x, y, z)))
     for i, (x, z, r, c) in enumerate(((-.66, -.24, .15, "#ff2f62"), (-.20, -.36, .12, "#22e0c8"), (.34, -.28, .17, "#3f8bff"), (.78, -.06, .12, "#b45cff"), (-.36, .12, .14, "#3fe07a"), (.10, .16, .13, "#ff5fc0"), (.56, .24, .13, "#ffe45c"), (-.80, .20, .11, "#3f8bff"))):
         y = .93 + .33 * math.sqrt(max(0, 1 - (x / 1.05) ** 2 - (z / .62) ** 2)); parts.append(aim(gem(r, c), (x * .5, 1, z * .9 - .35), (x, y, z)))
     for i in range(17):  # a string of pearls spilling over the front
@@ -267,7 +267,7 @@ def seahorse():
 
 
 def octo():
-    h = ico(5, 1.0); h.v[:, 2] *= np.where(h.v[:, 2] > 0, 1.12, 1); h.scale(.36, .38, .44).move(0, .12, .02); h.displace(lambda v: .010 * noise(v * 14)); h.paint(lambda v, n: mix(mix(hexc("#8a3df8"), hexc("#ff7ae0"), ss(.05, .5, v[:, 1]) * .8), hexc("#ffb8f4"), ss(.64, .70, noise(v * 8 + 5)) * .85)); parts = [h]
+    h = ico(4, 1.0); h.v[:, 2] *= np.where(h.v[:, 2] > 0, 1.12, 1); h.scale(.36, .38, .44).move(0, .12, .02); h.displace(lambda v: .010 * noise(v * 14)); h.paint(lambda v, n: mix(mix(hexc("#8a3df8"), hexc("#ff7ae0"), ss(.05, .5, v[:, 1]) * .8), hexc("#ffb8f4"), ss(.64, .70, noise(v * 8 + 5)) * .85)); parts = [h]
     for i in range(8):
         q = (i + .5) * TAU / 8; x, y = math.cos(q), math.sin(q); t = np.linspace(0, 1, 26); o = .22 + .40 * np.sin(t * 2.5); cx = x * o; cy = -.12 + y * o * .62 - .20 * t + .05 * np.sin(t * 5 + i); cz = .10 + .78 * t + .10 * np.sin(t * 6 + i); rad = np.interp(t, [0, .5, 1], [.112, .072, .014]); p = np.stack([cx + .05 * np.sin(t * 7 + i * 2) * t, cy, cz], 1)
         w = tube(p, rad, 14); k = np.clip((w.v[:, 2] - .3) / .8, 0, 1); w.c = mix(hexc("#7a32e8"), hexc("#ff9af0"), k); w.c = mix(w.c, hexc("#ffd0f8"), ss(.66, .74, noise(w.v * 13)) * .7); sw = lambda v: np.clip((v[:, 2] - .25) / .9, 0, 1) * .6; w.s = sw(w.v); parts.append(w)

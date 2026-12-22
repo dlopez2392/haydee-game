@@ -48,7 +48,7 @@ export class Ui {
   get open(): boolean { return !this.sheet.hidden; }
 
   menu(): void {
-    const s = this.save; this.hud.hidden = true; this.tip.hidden = true; this.title.hidden = true; this.pops.innerHTML = '';
+    const s = this.save; this.hud.hidden = true; this.tip.hidden = true; this.title.hidden = true; this.pops.innerHTML = ''; this.q['gate']!.hidden = true;
     this.show('menu', `<div class="top"><span class="chip">${PEARL}${fmt(s.pearls)}</span><span>${s.best ? `<span class="chip">Best ${fmt(s.best)}</span>` : ''}<button class="cog" data-do="settings" aria-label="Settings">${ICON.gear}</button></span></div>
       <h1 class="logo"><b>Wave</b><b>kin</b></h1><div class="gap"></div>
       ${s.worlds ? `<div class="seg from"><div>${BIOME_LIST.slice(0, s.worlds + 1).map((b, i) => `<button data-do="from:${i}" aria-pressed="${s.start === i}">${b.name}</button>`).join('')}</div></div>` : ''}

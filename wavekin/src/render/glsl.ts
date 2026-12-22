@@ -67,6 +67,7 @@ const float PIT[12]=float[12](1.,.40,.97,.45,.74,.40,.50,.50,.50,.60,.45,.40); /
 // Projects a material on from three sides, in the model's own space. Returns the bent normal; h is the height, 0 in cracks.
 vec3 surface(int id,vec3 q,vec3 n,float k,out float h){ h=.5; if(id<1||id>11) return n;
   bool turn=id==11; if(turn){ q=q.yxz; n=n.yxz; } float l=float(turn?0:id-1); vec4 m=MAT[id]; q*=m.x*k; vec3 w=pow(abs(n),vec3(5.)); w/=w.x+w.y+w.z;
+  if(uDetail<.5){ bool X=w.x>.5,Y=w.y>.5; vec3 o=texture(uSurface,vec3(X?q.zy:Y?q.xz:q.xy,l)).rgb; h=o.b; vec2 e=o.xy*2.-1.; vec3 r=normalize(n+(X?vec3(0.,e.y,e.x):Y?vec3(e.x,0.,e.y):vec3(e,0.))*m.y*1.3); return turn?r.yxz:r; } // one look instead of three on weak phones
   vec3 a=texture(uSurface,vec3(q.zy,l)).rgb,b=texture(uSurface,vec3(q.xz,l)).rgb,c=texture(uSurface,vec3(q.xy,l)).rgb; h=a.b*w.x+b.b*w.y+c.b*w.z;
   vec2 u=a.xy*2.-1.,v=b.xy*2.-1.,t=c.xy*2.-1.; vec3 r=normalize(n+(vec3(0.,u.y,u.x)*w.x+vec3(v.x,0.,v.y)*w.y+vec3(t,0.)*w.z)*m.y*uDetail*1.5); return turn?r.yxz:r; }
 // What a mirror would see: sky above, sunlit water below, blue all round under the surface.
